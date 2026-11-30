@@ -337,11 +337,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       setFormError('Please enter a task title.');
       return;
     }
-    const dueDate = buildCombinedDueDate();
-    const willModifyExistingCalendarEvent =
-      hasWorkspaceToken &&
-      Boolean(task.calendarEventId) &&
-      (!syncToCalendar || !dueDate || Boolean(syncToCalendar && dueDate));
+    const willModifyExistingCalendarEvent = Boolean(task.calendarEventId);
 
     if (willModifyExistingCalendarEvent) {
       setShowCalendarMutationConfirm(true);
@@ -574,6 +570,20 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   <span>Sync with Shared Calendar</span>
                 </label>
               </div>
+
+              {syncToCalendar && dueDateStr && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {task.calendarEventId ? 'Linked to' : 'Will sync to'}{' '}
+                  <span className="font-semibold text-[var(--text-secondary)]">
+                    {settings.sharedCalendarName ||
+                      settings.sharedCalendarId ||
+                      'Primary Calendar'}
+                  </span>
+                  {!hasWorkspaceToken
+                    ? ' · Google session will resume on save'
+                    : ''}
+                </p>
+              )}
             </div>
 
             {/* Notes / Description */}

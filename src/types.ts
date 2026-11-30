@@ -57,6 +57,7 @@ export interface Household {
   inviteCode: string;
   autoDailyBackup: boolean;
   lastBackupAt: Date | null;
+  lastCalendarSyncAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -107,6 +108,7 @@ export interface HouseholdSettings {
   user2Email: string;
   autoDailyBackup: boolean;
   lastBackupAt: Date | null;
+  lastCalendarSyncAt?: Date | null;
   updatedAt: Date;
 }
 

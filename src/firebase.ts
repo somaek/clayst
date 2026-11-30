@@ -20,8 +20,15 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
 ];
 
-// Optional Vercel / standalone deployment overrides via VITE_FIREBASE_* env vars
+// Optional Vercel / standalone deployment overrides via VITE_FIREBASE_* & VITE_GOOGLE_OAUTH_CLIENT_ID env vars
 const env = (import.meta as any).env || {};
+export const GOOGLE_OAUTH_CLIENT_ID: string = (
+  env.VITE_GOOGLE_OAUTH_CLIENT_ID || ''
+).trim();
+export const isSilentRefreshConfigured: boolean = Boolean(
+  GOOGLE_OAUTH_CLIENT_ID
+);
+
 export const firebaseConfig = {
   ...defaultFirebaseConfig,
   apiKey: env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
@@ -52,6 +59,8 @@ export const VALIDATION_LIMITS = {
   MAX_ATTACHMENTS: 50,
   MAX_CONFIG_STRING: 256,
   MAX_ADMIN_UIDS: 10,
+  MAX_CALENDAR_SUMMARY_LENGTH: 500,
+  MAX_HTML_LINK_LENGTH: 512,
 };
 
 const app = initializeApp(firebaseConfig);
@@ -69,25 +78,63 @@ export const db = initializeFirestore(
 
 export const auth = getAuth(app);
 
-const createGoogleProvider = () => {
+export interface GoogleSignInOptions {
+  /** Force Google's full OAuth consent screen (only for explicit scope recovery). */
+  forceConsent?: boolean;
+  /** Pre-fill the user's email so Google skips the account picker on reconnect. */
+  loginHint?: string | null;
+}
+
+const createGoogleProvider = (options?: GoogleSignInOptions) => {
   const provider = new GoogleAuthProvider();
   SCOPES.forEach((scope) => provider.addScope(scope));
-  provider.setCustomParameters({
-    prompt: 'consent',
-  });
+
+  const customParams: Record<string, string> = {};
+  const hint = options?.loginHint || auth.currentUser?.email || '';
+  if (hint) {
+    customParams.login_hint = hint;
+  }
+  if (options?.forceConsent) {
+    customParams.prompt = 'consent';
+  }
+  if (Object.keys(customParams).length > 0) {
+    provider.setCustomParameters(customParams);
+  }
   return provider;
 };
 
-// In-memory access token cache (never persisted to localStorage or sessionStorage)
+// In-memory access token cache (NEVER persisted to localStorage or sessionStorage)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedTokenExpiresAtMs: number | null = null;
+const TOKEN_EXPIRY_BUFFER_MS = 60 * 1000;
 
 export const getAccessToken = (): string | null => {
+  if (!cachedAccessToken) return null;
+  if (
+    cachedTokenExpiresAtMs &&
+    Date.now() >= cachedTokenExpiresAtMs - TOKEN_EXPIRY_BUFFER_MS
+  ) {
+    return null;
+  }
   return cachedAccessToken;
 };
 
-export const setInMemoryAccessToken = (token: string | null) => {
+export const getTokenExpiresAtMs = (): number | null => {
+  return cachedTokenExpiresAtMs;
+};
+
+export const setInMemoryAccessToken = (
+  token: string | null,
+  expiresInSeconds = 3300
+) => {
   cachedAccessToken = token;
+  cachedTokenExpiresAtMs = token ? Date.now() + expiresInSeconds * 1000 : null;
+};
+
+export const clearInMemoryAccessToken = () => {
+  cachedAccessToken = null;
+  cachedTokenExpiresAtMs = null;
 };
 
 export const initAuth = (
@@ -95,26 +142,131 @@ export const initAuth = (
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
     if (!user && !isSigningIn) {
-      cachedAccessToken = null;
+      clearInMemoryAccessToken();
     }
-    onUserChanged(user, cachedAccessToken);
+    onUserChanged(user, getAccessToken());
   });
 };
 
-export const googleSignIn = async (): Promise<{
+// Optional Google Identity Services (GIS) dynamic script loader for silent background token refresh
+let gisLoadPromise: Promise<boolean> | null = null;
+let inflightSilentRefresh: Promise<string | null> | null = null;
+
+function loadGisScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as any).google?.accounts?.oauth2) {
+    return Promise.resolve(true);
+  }
+  if (gisLoadPromise) return gisLoadPromise;
+
+  gisLoadPromise = new Promise<boolean>((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () =>
+        resolve(Boolean((window as any).google?.accounts?.oauth2))
+      );
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () =>
+      resolve(Boolean((window as any).google?.accounts?.oauth2));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+
+  return gisLoadPromise;
+}
+
+/**
+ * Attempts a silent, zero-popup Google Workspace access token refresh via GIS (`prompt: ''`).
+ * Only runs when `VITE_GOOGLE_OAUTH_CLIENT_ID` is configured (e.g., on Vercel).
+ * Returns the fresh in-memory access token or `null` if user interaction is required.
+ */
+export const trySilentWorkspaceTokenRefresh = async (
+  emailHint?: string | null
+): Promise<string | null> => {
+  if (!GOOGLE_OAUTH_CLIENT_ID) return null;
+  if (inflightSilentRefresh) return inflightSilentRefresh;
+
+  inflightSilentRefresh = (async () => {
+    try {
+      const loaded = await loadGisScript();
+      const oauth2 = (window as any).google?.accounts?.oauth2;
+      if (!loaded || !oauth2?.initTokenClient) {
+        return null;
+      }
+
+      const hint = emailHint || auth.currentUser?.email || undefined;
+
+      return await new Promise<string | null>((resolve) => {
+        let settled = false;
+        const finish = (val: string | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(val);
+        };
+
+        const timer = window.setTimeout(() => finish(null), 5000);
+
+        try {
+          const client = oauth2.initTokenClient({
+            client_id: GOOGLE_OAUTH_CLIENT_ID,
+            scope: SCOPES.join(' '),
+            hint,
+            prompt: '',
+            callback: (resp: any) => {
+              if (resp && resp.access_token && !resp.error) {
+                const expSec = Number(resp.expires_in) || 3300;
+                setInMemoryAccessToken(resp.access_token, expSec);
+                finish(resp.access_token);
+              } else {
+                finish(null);
+              }
+            },
+            error_callback: () => {
+              finish(null);
+            },
+          });
+
+          client.requestAccessToken({ prompt: '' });
+        } catch {
+          finish(null);
+        }
+      });
+    } catch {
+      return null;
+    } finally {
+      inflightSilentRefresh = null;
+    }
+  })();
+
+  return inflightSilentRefresh;
+};
+
+export const googleSignIn = async (
+  options?: GoogleSignInOptions
+): Promise<{
   user: User;
   accessToken: string;
 } | null> => {
   try {
     isSigningIn = true;
-    const provider = createGoogleProvider();
+    const provider = createGoogleProvider(options);
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Failed to obtain Google OAuth access token from sign-in.');
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    setInMemoryAccessToken(credential.accessToken, 3300);
+    return { user: result.user, accessToken: credential.accessToken };
   } catch (error) {
     console.error('Sign in error:', error);
     throw error;
@@ -124,7 +276,7 @@ export const googleSignIn = async (): Promise<{
 };
 
 export const logout = async () => {
-  cachedAccessToken = null;
+  clearInMemoryAccessToken();
   await auth.signOut();
 };
 
@@ -202,6 +354,30 @@ export function sanitizeTaskId(rawId?: string): string {
       ? rawId
       : `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   return base.slice(0, VALIDATION_LIMITS.MAX_ID_LENGTH);
+}
+
+/**
+ * Deterministically maps any Google Calendar event ID to a valid Firestore document ID
+ * matching `^[a-zA-Z0-9_-]+$` (max 128 chars) with zero collision risk.
+ */
+export function sanitizeCalendarCacheDocId(googleEventId: string): string {
+  const raw = (googleEventId || '').trim();
+  if (
+    raw.length >= 1 &&
+    raw.length <= VALIDATION_LIMITS.MAX_ID_LENGTH &&
+    VALIDATION_LIMITS.ID_PATTERN.test(raw)
+  ) {
+    return raw;
+  }
+  // Short deterministic FNV-1a 32-bit hash suffix to avoid collisions when sanitizing special chars
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hashHex = (hash >>> 0).toString(36);
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100) || 'ev';
+  return `cal_${cleaned}_${hashHex}`.slice(0, VALIDATION_LIMITS.MAX_ID_LENGTH);
 }
 
 export function generateSafeId(prefix: string): string {

@@ -215,6 +215,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   hour: 'numeric',
                   minute: '2-digit',
                 })}
+                {!hasWorkspaceToken ? ' · Cached' : ''}
               </>
             )}
           </p>
@@ -231,11 +232,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               isSyncingCalendar ? 'animate-spin' : ''
             }`}
           />
-          {isSyncingCalendar
-            ? 'Syncing Calendar...'
-            : hasWorkspaceToken
-            ? 'Sync Google Calendar'
-            : 'Connect & Sync Calendar'}
+          {isSyncingCalendar ? 'Syncing Calendar...' : 'Sync Calendar'}
         </button>
       </div>
 

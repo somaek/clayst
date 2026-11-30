@@ -86,6 +86,7 @@ service cloud.firestore {
           'inviteCode',
           'autoDailyBackup',
           'lastBackupAt',
+          'lastCalendarSyncAt',
           'createdAt',
           'updatedAt'
         ])
@@ -99,6 +100,7 @@ service cloud.firestore {
         && data.inviteCode is string && data.inviteCode.size() >= 8 && data.inviteCode.size() <= 64 && isValidId(data.inviteCode)
         && (!('autoDailyBackup' in data) || data.autoDailyBackup is bool)
         && (!('lastBackupAt' in data) || data.lastBackupAt == null || data.lastBackupAt is timestamp)
+        && (!('lastCalendarSyncAt' in data) || data.lastCalendarSyncAt == null || data.lastCalendarSyncAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -222,6 +224,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: CalendarCacheEvent
+    function isValidCalendarCacheEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id',
+          'googleEventId',
+          'calendarId',
+          'summary',
+          'description',
+          'start',
+          'isAllDay',
+          'updated',
+          'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'googleEventId',
+          'calendarId',
+          'summary',
+          'description',
+          'start',
+          'end',
+          'isAllDay',
+          'htmlLink',
+          'updated',
+          'syncedAt'
+        ])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.googleEventId is string && data.googleEventId.size() >= 1 && data.googleEventId.size() <= 256
+        && data.calendarId is string && data.calendarId.size() >= 1 && data.calendarId.size() <= 256
+        && data.summary is string && data.summary.size() <= 500
+        && data.description is string && data.description.size() <= 5000
+        && data.start is timestamp
+        && (!('end' in data) || data.end == null || data.end is timestamp)
+        && data.isAllDay is bool
+        && (!('htmlLink' in data) || data.htmlLink == null || (data.htmlLink is string && data.htmlLink.size() <= 512))
+        && data.updated is timestamp
+        && data.syncedAt is timestamp;
+    }
+
     // Startup connectivity check path
     match /test/connection {
       allow get: if isVerifiedEmail();
@@ -288,12 +329,14 @@ service cloud.firestore {
             'inviteCode',
             'autoDailyBackup',
             'lastBackupAt',
+            'lastCalendarSyncAt',
             'updatedAt'
           ]))
           ||
-          // Tier 2: Standard Member can update lastBackupAt after running a backup
+          // Tier 2: Standard Member can update lastBackupAt or lastCalendarSyncAt after sync/backup
           (isHouseholdMember(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'lastBackupAt',
+            'lastCalendarSyncAt',
             'updatedAt'
           ]))
         );
@@ -418,6 +461,32 @@ service cloud.firestore {
         allow delete: if isVerifiedEmail()
           && isValidId(householdId)
           && isValidId(taskId)
+          && isHouseholdMember(householdId);
+      }
+
+      // Cached Shared Google Calendar Events Subcollection (instant reload + offline schedule)
+      match /calendarCache/{eventId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(eventId)
+          && isHouseholdMember(householdId);
+        allow list: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isHouseholdMember(householdId);
+        allow create: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(eventId)
+          && isValidCalendarCacheEvent(incoming(), eventId)
+          && isHouseholdMember(householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(eventId)
+          && isValidCalendarCacheEvent(incoming(), eventId)
+          && isHouseholdMember(householdId)
+          && incoming().id == existing().id;
+        allow delete: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(eventId)
           && isHouseholdMember(householdId);
       }
     }

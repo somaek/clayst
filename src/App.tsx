@@ -26,7 +26,7 @@ import {
   Settings as SettingsIcon,
   LogOut,
   ShieldAlert,
-  KeyRound,
+  RefreshCw,
   CheckCircle2,
 } from 'lucide-react';
 import {
@@ -35,12 +35,16 @@ import {
   generateInviteCode,
   generateSafeId,
   getAccessToken,
+  getTokenExpiresAtMs,
   googleSignIn,
   handleFirestoreError,
   initAuth,
+  isSilentRefreshConfigured,
   logout,
   OperationType,
+  sanitizeCalendarCacheDocId,
   sanitizeTaskId,
+  trySilentWorkspaceTokenRefresh,
   VALIDATION_LIMITS,
 } from './firebase';
 import {
@@ -101,6 +105,13 @@ interface ToastState {
   onAction?: () => void;
 }
 
+interface CachedCalendarDoc {
+  docId: string;
+  calendarId: string;
+  event: CalendarEventItem;
+  syncedAt: Date | null;
+}
+
 const APPEARANCE_STORAGE_KEY = 'clay_st_appearance';
 const BOOTSTRAPPED_LEGACY_OWNER_EMAIL = 'ryansyates@gmail.com';
 const LEGACY_HOUSEHOLD_ID = 'shared_home';
@@ -157,6 +168,7 @@ function mapHouseholdDoc(id: string, data: any): Household {
     inviteCode: data.inviteCode || '',
     autoDailyBackup: Boolean(data.autoDailyBackup),
     lastBackupAt: toDateOrNull(data.lastBackupAt),
+    lastCalendarSyncAt: toDateOrNull(data.lastCalendarSyncAt),
     createdAt: toDateOrNull(data.createdAt) || new Date(),
     updatedAt: toDateOrNull(data.updatedAt) || new Date(),
   };
@@ -269,8 +281,10 @@ function ClayStWorkspace() {
   const [isNewTaskDrawer, setIsNewTaskDrawer] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  // Google Calendar & Drive state
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
+  // Google Calendar & Drive state (persisted in Firestore calendarCache for instant reload)
+  const [cachedCalendarDocs, setCachedCalendarDocs] = useState<
+    CachedCalendarDoc[]
+  >([]);
   const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
   const [lastCalendarSyncAt, setLastCalendarSyncAt] = useState<Date | null>(
     null
@@ -322,12 +336,44 @@ function ClayStWorkspace() {
       user2Email: sortedByJoin[1]?.email || 'user2@gmail.com',
       autoDailyBackup: Boolean(household?.autoDailyBackup),
       lastBackupAt: household?.lastBackupAt || null,
+      lastCalendarSyncAt: household?.lastCalendarSyncAt || null,
       updatedAt: household?.updatedAt || new Date(),
     };
   }, [household, activeHouseholdId, members, user?.email]);
 
+  const activeCalendarId = household?.sharedCalendarId || 'primary';
+
+  const calendarEvents = useMemo(
+    () =>
+      cachedCalendarDocs
+        .filter((docItem) => docItem.calendarId === activeCalendarId)
+        .map((docItem) => docItem.event),
+    [cachedCalendarDocs, activeCalendarId]
+  );
+
+  const effectiveLastCalendarSyncAt = useMemo(() => {
+    if (lastCalendarSyncAt) return lastCalendarSyncAt;
+    if (household?.lastCalendarSyncAt) return household.lastCalendarSyncAt;
+    let newest: Date | null = null;
+    for (const item of cachedCalendarDocs) {
+      if (item.calendarId === activeCalendarId && item.syncedAt) {
+        if (!newest || item.syncedAt.getTime() > newest.getTime()) {
+          newest = item.syncedAt;
+        }
+      }
+    }
+    return newest;
+  }, [
+    lastCalendarSyncAt,
+    household?.lastCalendarSyncAt,
+    cachedCalendarDocs,
+    activeCalendarId,
+  ]);
+
   const tasksRef = useRef<HouseholdTask[]>([]);
   tasksRef.current = tasks;
+  const cachedCalendarDocsRef = useRef<CachedCalendarDoc[]>([]);
+  cachedCalendarDocsRef.current = cachedCalendarDocs;
   const settingsRef = useRef<HouseholdSettings>(householdSettings);
   settingsRef.current = householdSettings;
   const householdRef = useRef<Household | null>(household);
@@ -390,11 +436,15 @@ function ClayStWorkspace() {
         setHousehold(null);
         setMembers([]);
         setTasks([]);
+        setCachedCalendarDocs([]);
+        setLastCalendarSyncAt(null);
         setHouseholdInvites([]);
         setPendingUserInvites([]);
         setSessionResolved(false);
         setBypassInviteChoice(false);
         setHoldOnboardingSummary(false);
+        didInitialCalendarSyncRef.current = null;
+        didSilentRefreshAttemptRef.current = null;
       }
     });
     return () => unsub();
@@ -586,7 +636,7 @@ function ClayStWorkspace() {
     };
   }, [authReady, user]);
 
-  // Subscribe to active household, members, and tasks
+  // Subscribe to active household, members, tasks, and persisted calendarCache
   useEffect(() => {
     if (!authReady || !user || !activeHouseholdId) {
       setHousehold(null);
@@ -595,6 +645,8 @@ function ClayStWorkspace() {
       setMembersLoaded(false);
       setTasks([]);
       setTasksLoaded(false);
+      setCachedCalendarDocs([]);
+      setLastCalendarSyncAt(null);
       setHouseholdInvites([]);
       return;
     }
@@ -603,6 +655,7 @@ function ClayStWorkspace() {
     const householdDocPath = `households/${hid}`;
     const membersColPath = `households/${hid}/members`;
     const tasksColPath = `households/${hid}/tasks`;
+    const calendarCacheColPath = `households/${hid}/calendarCache`;
 
     const unsubHousehold = onSnapshot(
       doc(db, 'households', hid),
@@ -675,10 +728,42 @@ function ClayStWorkspace() {
       }
     );
 
+    const unsubCalendarCache = onSnapshot(
+      collection(db, 'households', hid, 'calendarCache'),
+      (snap) => {
+        const loaded: CachedCalendarDoc[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          const start = toDateOrNull(raw.start);
+          if (!start) continue;
+          loaded.push({
+            docId: d.id,
+            calendarId: raw.calendarId || 'primary',
+            syncedAt: toDateOrNull(raw.syncedAt),
+            event: {
+              id: raw.googleEventId || raw.id || d.id,
+              summary: raw.summary || '(Untitled Event)',
+              description: raw.description || '',
+              start,
+              end: toDateOrNull(raw.end),
+              isAllDay: Boolean(raw.isAllDay),
+              htmlLink: raw.htmlLink || undefined,
+              updated: toDateOrNull(raw.updated) || start,
+            },
+          });
+        }
+        setCachedCalendarDocs(loaded);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, calendarCacheColPath);
+      }
+    );
+
     return () => {
       unsubHousehold();
       unsubMembers();
       unsubTasks();
+      unsubCalendarCache();
     };
   }, [authReady, user, activeHouseholdId]);
 
@@ -717,28 +802,134 @@ function ClayStWorkspace() {
     return () => unsubInvites();
   }, [authReady, user, activeHouseholdId, membersLoaded, currentMemberRole]);
 
-  // Sign in / Reconnect Google Workspace scopes
-  const handleGoogleSignIn = async (): Promise<string | null> => {
-    setIsLoggingIn(true);
-    setLoginError('');
-    try {
-      const res = await googleSignIn();
-      if (res) {
-        setUser(res.user);
-        setAccessToken(res.accessToken);
-        setWorkspaceError(null);
-        return res.accessToken;
+  // Sign in / Reconnect Google Workspace scopes (defaults to no-consent fallback with login_hint)
+  const handleGoogleSignIn = useCallback(
+    async (options?: { forceConsent?: boolean }): Promise<string | null> => {
+      setIsLoggingIn(true);
+      setLoginError('');
+      try {
+        const res = await googleSignIn({
+          forceConsent: options?.forceConsent,
+          loginHint: user?.email || null,
+        });
+        if (res) {
+          setUser(res.user);
+          setAccessToken(res.accessToken);
+          setWorkspaceError(null);
+          return res.accessToken;
+        }
+        return null;
+      } catch (err: any) {
+        setLoginError(
+          err?.message || 'Google Sign-In was cancelled or could not complete.'
+        );
+        return null;
+      } finally {
+        setIsLoggingIn(false);
       }
+    },
+    [user?.email]
+  );
+
+  // Unified Workspace Token Manager:
+  // 1) In-memory token (strictly non-persistent) ->
+  // 2) Silent GIS background refresh (if VITE_GOOGLE_OAUTH_CLIENT_ID is configured) ->
+  // 3) No-consent Firebase popup with login_hint (only forcing consent when explicitly requested)
+  const ensureWorkspaceToken = useCallback(
+    async (options?: {
+      interactive?: boolean;
+      forceConsent?: boolean;
+    }): Promise<string | null> => {
+      const forceConsent = Boolean(options?.forceConsent);
+      const interactive = options?.interactive ?? true;
+
+      if (!forceConsent) {
+        const memToken = getAccessToken();
+        if (memToken) {
+          setAccessToken((prev) => (prev === memToken ? prev : memToken));
+          return memToken;
+        }
+
+        if (isSilentRefreshConfigured) {
+          const silentToken = await trySilentWorkspaceTokenRefresh(
+            user?.email || null
+          );
+          if (silentToken) {
+            setAccessToken(silentToken);
+            setWorkspaceError(null);
+            return silentToken;
+          }
+        }
+      }
+
+      if (interactive) {
+        return await handleGoogleSignIn({ forceConsent });
+      }
+
       return null;
-    } catch (err: any) {
-      setLoginError(
-        err?.message || 'Google Sign-In was cancelled or could not complete.'
-      );
-      return null;
-    } finally {
-      setIsLoggingIn(false);
+    },
+    [user?.email, handleGoogleSignIn]
+  );
+
+  // Silent background refresh on page reload when VITE_GOOGLE_OAUTH_CLIENT_ID is configured
+  const didSilentRefreshAttemptRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      !activeHouseholdId ||
+      accessToken ||
+      !isSilentRefreshConfigured ||
+      holdOnboardingSummary
+    ) {
+      return;
     }
-  };
+
+    if (didSilentRefreshAttemptRef.current === activeHouseholdId) {
+      return;
+    }
+    didSilentRefreshAttemptRef.current = activeHouseholdId;
+
+    let cancelled = false;
+    void trySilentWorkspaceTokenRefresh(user.email || null).then((token) => {
+      if (!cancelled && token) {
+        setAccessToken(token);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, activeHouseholdId, accessToken, holdOnboardingSummary]);
+
+  // Proactive pre-expiry silent renewal so long-running tabs stay live without popups
+  useEffect(() => {
+    if (!accessToken || !isSilentRefreshConfigured || !user) {
+      return;
+    }
+
+    const expiresAt = getTokenExpiresAtMs();
+    const delayMs =
+      expiresAt !== null && expiresAt > 0
+        ? Math.max(30_000, expiresAt - Date.now() - 3 * 60 * 1000)
+        : 50 * 60 * 1000;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void trySilentWorkspaceTokenRefresh(user.email || null).then(
+        (nextToken) => {
+          if (!cancelled && nextToken) {
+            setAccessToken(nextToken);
+          }
+        }
+      );
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, user]);
 
   // Complete User 1 Onboarding Wizard (atomic household + admin member + userProfile + initial invites + sharing)
   const handleCompleteOnboarding = async (
@@ -855,10 +1046,10 @@ function ClayStWorkspace() {
     clearUrlInviteParams();
 
     // Auto-share Google Calendar & Drive folder for each invited member if token is present
-    let token = getAccessToken() || accessToken;
-    if (!token && createdInvites.length > 0) {
-      token = await handleGoogleSignIn();
-    }
+    const token = await ensureWorkspaceToken({
+      interactive: createdInvites.length > 0,
+      forceConsent: false,
+    });
 
     const shareOutcomes: WorkspaceShareOutcome[] = [];
     for (const inv of createdInvites) {
@@ -1070,10 +1261,10 @@ function ClayStWorkspace() {
       handleFirestoreError(err, OperationType.CREATE, invitePath);
     }
 
-    let token = getAccessToken() || accessToken;
-    if (!token) {
-      token = await handleGoogleSignIn();
-    }
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
 
     let outcome: WorkspaceShareOutcome;
     if (token) {
@@ -1136,12 +1327,12 @@ function ClayStWorkspace() {
     if (!currentHousehold) {
       throw new Error('Household context not loaded.');
     }
-    let token = getAccessToken() || accessToken;
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
     if (!token) {
-      token = await handleGoogleSignIn();
-    }
-    if (!token) {
-      throw new Error('Please connect Google Workspace first.');
+      throw new Error('Please resume your Google session first.');
     }
 
     const outcome = await shareHouseholdResourcesWithMember(
@@ -1312,21 +1503,32 @@ function ClayStWorkspace() {
     }
   };
 
-  // Calendar -> App Two-Way Sync (with syncToken & HTTP 410 full-window recovery)
+  // Calendar -> App Two-Way Sync (with syncToken, HTTP 410 full-window recovery, and Firestore calendarCache persistence)
   const performCalendarSync = useCallback(
     async (tokenOverride?: string) => {
       const hid = activeHouseholdIdRef.current;
       if (!hid) return;
 
-      const token = tokenOverride || getAccessToken() || accessToken;
+      const token =
+        tokenOverride ||
+        (await ensureWorkspaceToken({
+          interactive: true,
+          forceConsent: false,
+        }));
       if (!token) {
-        await handleGoogleSignIn();
         return;
       }
 
       const calId = settingsRef.current.sharedCalendarId || 'primary';
       const syncTokenStorageKey = `clay_st_cal_sync_token_${hid}_${calId}`;
-      const storedSyncToken = localStorage.getItem(syncTokenStorageKey);
+      const existingCacheDocsForCal = cachedCalendarDocsRef.current.filter(
+        (d) => d.calendarId === calId
+      );
+      // Force an initial full-window sync if Firestore calendarCache has no docs yet for this calendar
+      const storedSyncToken =
+        existingCacheDocsForCal.length > 0
+          ? localStorage.getItem(syncTokenStorageKey)
+          : null;
 
       setIsSyncingCalendar(true);
       setWorkspaceError(null);
@@ -1338,18 +1540,84 @@ function ClayStWorkspace() {
           localStorage.setItem(syncTokenStorageKey, result.nextSyncToken);
         }
 
-        // Merge incoming events into local calendarEvents state
-        setCalendarEvents((prev) => {
-          const baseMap = new Map<string, CalendarEventItem>();
-          if (!storedSyncToken || result.didFullWindowRecovery) {
-            result.events.forEach((ev) => baseMap.set(ev.id, ev));
-          } else {
-            prev.forEach((ev) => baseMap.set(ev.id, ev));
-            result.deletedEventIds.forEach((delId) => baseMap.delete(delId));
-            result.events.forEach((ev) => baseMap.set(ev.id, ev));
+        // Persist synced events & deletions to Firestore calendarCache for instant reload
+        const isFullWindowSync =
+          !storedSyncToken || result.didFullWindowRecovery;
+        const seenDocIds = new Set<string>();
+        const batchOps: Array<
+          | { type: 'set'; docId: string; data: Record<string, any> }
+          | { type: 'delete'; docId: string }
+        > = [];
+
+        for (const ev of result.events) {
+          if (!ev.id) continue;
+          const docId = sanitizeCalendarCacheDocId(ev.id);
+          seenDocIds.add(docId);
+          batchOps.push({
+            type: 'set',
+            docId,
+            data: {
+              id: docId,
+              googleEventId: ev.id.slice(0, 256),
+              calendarId: calId.slice(0, 256),
+              summary: (ev.summary || '(Untitled Event)').slice(
+                0,
+                VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
+              ),
+              description: (ev.description || '').slice(
+                0,
+                VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+              ),
+              start: Timestamp.fromDate(ev.start),
+              end: ev.end ? Timestamp.fromDate(ev.end) : null,
+              isAllDay: Boolean(ev.isAllDay),
+              htmlLink: ev.htmlLink
+                ? ev.htmlLink.slice(0, VALIDATION_LIMITS.MAX_HTML_LINK_LENGTH)
+                : null,
+              updated: Timestamp.fromDate(ev.updated),
+              syncedAt: serverTimestamp(),
+            },
+          });
+        }
+
+        for (const delId of result.deletedEventIds) {
+          if (!delId) continue;
+          const docId = sanitizeCalendarCacheDocId(delId);
+          if (!seenDocIds.has(docId)) {
+            batchOps.push({ type: 'delete', docId });
           }
-          return Array.from(baseMap.values());
-        });
+        }
+
+        if (isFullWindowSync) {
+          for (const existingDoc of existingCacheDocsForCal) {
+            if (!seenDocIds.has(existingDoc.docId)) {
+              batchOps.push({ type: 'delete', docId: existingDoc.docId });
+            }
+          }
+        }
+
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
+          const chunk = batchOps.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const op of chunk) {
+            const ref = doc(db, 'households', hid, 'calendarCache', op.docId);
+            if (op.type === 'set') {
+              batch.set(ref, op.data);
+            } else {
+              batch.delete(ref);
+            }
+          }
+          try {
+            await batch.commit();
+          } catch (cacheErr) {
+            handleFirestoreError(
+              cacheErr,
+              OperationType.WRITE,
+              `households/${hid}/calendarCache`
+            );
+          }
+        }
 
         // Reconcile linked Firestore tasks using last-write-wins via updatedAt
         const currentTasks = tasksRef.current;
@@ -1409,14 +1677,23 @@ function ClayStWorkspace() {
           }
         }
 
-        setLastCalendarSyncAt(new Date());
+        const nowSynced = new Date();
+        setLastCalendarSyncAt(nowSynced);
+        try {
+          await updateDoc(doc(db, 'households', hid), {
+            lastCalendarSyncAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `households/${hid}`);
+        }
       } catch (err) {
         captureWorkspaceError(err, () => performCalendarSync());
       } finally {
         setIsSyncingCalendar(false);
       }
     },
-    [accessToken, captureWorkspaceError]
+    [ensureWorkspaceToken, captureWorkspaceError]
   );
 
   // Sync on launch once household, tasks, and access token are available
@@ -1451,11 +1728,11 @@ function ClayStWorkspace() {
       const currentHousehold = householdRef.current;
       if (!hid || !currentHousehold) return;
 
-      const token = getAccessToken() || accessToken;
+      const token = await ensureWorkspaceToken({
+        interactive: !isSilentAuto,
+        forceConsent: false,
+      });
       if (!token) {
-        if (!isSilentAuto) {
-          await handleGoogleSignIn();
-        }
         return;
       }
 
@@ -1493,7 +1770,7 @@ function ClayStWorkspace() {
         setIsBackingUp(false);
       }
     },
-    [accessToken, user?.email, captureWorkspaceError, showToast]
+    [ensureWorkspaceToken, user?.email, captureWorkspaceError, showToast]
   );
 
   // Instant Local .json Backup Download (for Vercel portability / offline archive)
@@ -1553,8 +1830,24 @@ function ClayStWorkspace() {
     const cleanId = sanitizeTaskId(taskData.id);
     const existingTask = tasks.find((t) => t.id === cleanId);
     const nowDate = new Date();
-    const token = getAccessToken() || accessToken;
+    const wantsCalendarSync = Boolean(syncWithCalendar && taskData.dueDate);
+    const wantsCalendarUnlink = Boolean(
+      taskData.calendarEventId && (!syncWithCalendar || !taskData.dueDate)
+    );
+    const token =
+      wantsCalendarSync || wantsCalendarUnlink
+        ? await ensureWorkspaceToken({
+            interactive: true,
+            forceConsent: false,
+          })
+        : null;
     let nextCalendarEventId = taskData.calendarEventId;
+    let calendarOutcome:
+      | 'none'
+      | 'synced'
+      | 'removed'
+      | 'skipped_no_token'
+      | 'failed' = 'none';
 
     const fullTaskForCalendar: HouseholdTask = {
       ...taskData,
@@ -1563,37 +1856,95 @@ function ClayStWorkspace() {
       updatedAt: nowDate,
     };
 
-    if (token) {
-      try {
-        const calId = householdSettings.sharedCalendarId || 'primary';
-        if (syncWithCalendar && taskData.dueDate) {
-          if (nextCalendarEventId) {
-            nextCalendarEventId = await updateCalendarEvent(
-              token,
-              calId,
-              nextCalendarEventId,
-              fullTaskForCalendar,
-              householdSettings,
-              members
-            );
-          } else {
-            nextCalendarEventId = await createCalendarEvent(
-              token,
-              calId,
-              fullTaskForCalendar,
-              householdSettings,
-              members
-            );
+    if (wantsCalendarSync || wantsCalendarUnlink) {
+      if (!token) {
+        calendarOutcome = 'skipped_no_token';
+      } else {
+        try {
+          const calId = householdSettings.sharedCalendarId || 'primary';
+          if (wantsCalendarSync && taskData.dueDate) {
+            if (nextCalendarEventId) {
+              nextCalendarEventId = await updateCalendarEvent(
+                token,
+                calId,
+                nextCalendarEventId,
+                fullTaskForCalendar,
+                householdSettings,
+                members
+              );
+            } else {
+              nextCalendarEventId = await createCalendarEvent(
+                token,
+                calId,
+                fullTaskForCalendar,
+                householdSettings,
+                members
+              );
+            }
+            calendarOutcome = 'synced';
+
+            // Keep Firestore calendarCache immediately aligned with the newly synced event
+            if (nextCalendarEventId) {
+              const cacheDocId = sanitizeCalendarCacheDocId(nextCalendarEventId);
+              const eventEndDate = taskData.isAllDay
+                ? new Date(
+                    taskData.dueDate.getFullYear(),
+                    taskData.dueDate.getMonth(),
+                    taskData.dueDate.getDate() + 1,
+                    17,
+                    0,
+                    0
+                  )
+                : new Date(taskData.dueDate.getTime() + 60 * 60 * 1000);
+              try {
+                await setDoc(
+                  doc(db, 'households', hid, 'calendarCache', cacheDocId),
+                  {
+                    id: cacheDocId,
+                    googleEventId: nextCalendarEventId.slice(0, 256),
+                    calendarId: calId.slice(0, 256),
+                    summary: (
+                      taskData.title || '(Untitled Event)'
+                    ).slice(0, VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH),
+                    description: (taskData.description || '').slice(
+                      0,
+                      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                    ),
+                    start: Timestamp.fromDate(taskData.dueDate),
+                    end: Timestamp.fromDate(eventEndDate),
+                    isAllDay: Boolean(taskData.isAllDay),
+                    htmlLink: null,
+                    updated: Timestamp.fromDate(nowDate),
+                    syncedAt: serverTimestamp(),
+                  }
+                );
+              } catch {
+                // Non-blocking cache write; next Sync Now will reconcile
+              }
+            }
+          } else if (wantsCalendarUnlink && nextCalendarEventId) {
+            const removedCalEventId = nextCalendarEventId;
+            await deleteCalendarEvent(token, calId, removedCalEventId);
+            nextCalendarEventId = null;
+            calendarOutcome = 'removed';
+            try {
+              await deleteDoc(
+                doc(
+                  db,
+                  'households',
+                  hid,
+                  'calendarCache',
+                  sanitizeCalendarCacheDocId(removedCalEventId)
+                )
+              );
+            } catch {
+              // Non-blocking cache cleanup
+            }
           }
-        } else if (
-          nextCalendarEventId &&
-          (!syncWithCalendar || !taskData.dueDate)
-        ) {
-          await deleteCalendarEvent(token, calId, nextCalendarEventId);
-          nextCalendarEventId = null;
+        } catch (calErr) {
+          calendarOutcome = 'failed';
+          captureWorkspaceError(calErr);
         }
-      } catch (calErr) {
-        captureWorkspaceError(calErr);
       }
     }
 
@@ -1640,7 +1991,28 @@ function ClayStWorkspace() {
       } else {
         await setDoc(doc(db, 'households', hid, 'tasks', cleanId), firestorePayload);
       }
-      showToast(existingTask ? 'Task updated.' : 'New task added.');
+
+      if (calendarOutcome === 'synced') {
+        showToast(
+          existingTask
+            ? 'Task updated & synced to shared Google Calendar.'
+            : 'Task added & synced to shared Google Calendar.'
+        );
+      } else if (calendarOutcome === 'removed') {
+        showToast('Task updated & removed from shared Google Calendar.');
+      } else if (calendarOutcome === 'skipped_no_token') {
+        showToast(
+          'Saved in Clay St only — Google session was not resumed for Calendar sync.',
+          { durationMs: 5500 }
+        );
+      } else if (calendarOutcome === 'failed') {
+        showToast(
+          'Saved in Clay St, but Google Calendar sync failed — see details above.',
+          { durationMs: 5500 }
+        );
+      } else {
+        showToast(existingTask ? 'Task updated.' : 'New task added.');
+      }
     } catch (err) {
       handleFirestoreError(
         err,
@@ -1728,8 +2100,7 @@ function ClayStWorkspace() {
         durationMs: 6000,
       });
 
-      const token = getAccessToken() || accessToken;
-      if (task.calendarEventId && token) {
+      if (task.calendarEventId) {
         setPendingCalendarClaimTask(updatedTask);
       }
     } catch (err) {
@@ -1743,7 +2114,10 @@ function ClayStWorkspace() {
     setPendingCalendarClaimTask(null);
     if (!targetTask || !targetTask.calendarEventId || !targetTask.dueDate) return;
 
-    const token = getAccessToken() || accessToken;
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
     if (!token) return;
 
     try {
@@ -1769,16 +2143,34 @@ function ClayStWorkspace() {
     const hid = activeHouseholdIdRef.current;
     if (!hid) return;
 
-    const token = getAccessToken() || accessToken;
-    if (removeCalendarEvent && task.calendarEventId && token) {
-      try {
-        await deleteCalendarEvent(
-          token,
-          householdSettings.sharedCalendarId || 'primary',
-          task.calendarEventId
-        );
-      } catch (calErr) {
-        captureWorkspaceError(calErr);
+    if (removeCalendarEvent && task.calendarEventId) {
+      const token = await ensureWorkspaceToken({
+        interactive: true,
+        forceConsent: false,
+      });
+      if (token) {
+        try {
+          await deleteCalendarEvent(
+            token,
+            householdSettings.sharedCalendarId || 'primary',
+            task.calendarEventId
+          );
+          try {
+            await deleteDoc(
+              doc(
+                db,
+                'households',
+                hid,
+                'calendarCache',
+                sanitizeCalendarCacheDocId(task.calendarEventId)
+              )
+            );
+          } catch {
+            // Non-blocking cache cleanup
+          }
+        } catch (calErr) {
+          captureWorkspaceError(calErr);
+        }
       }
     }
 
@@ -1847,12 +2239,12 @@ function ClayStWorkspace() {
   const handleUploadAttachment = async (
     file: File
   ): Promise<TaskAttachment> => {
-    let token = getAccessToken() || accessToken;
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
     if (!token) {
-      token = await handleGoogleSignIn();
-      if (!token) {
-        throw new Error('Please connect your Google Workspace account first.');
-      }
+      throw new Error('Please resume your Google session first.');
     }
 
     try {
@@ -1872,11 +2264,11 @@ function ClayStWorkspace() {
 
   const handleDownloadAttachment = async (attachment: TaskAttachment) => {
     if (!attachment.driveFileId) return;
-    let token = getAccessToken() || accessToken;
-    if (!token) {
-      token = await handleGoogleSignIn();
-      if (!token) return;
-    }
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
+    if (!token) return;
 
     try {
       await downloadDriveFile(token, attachment.driveFileId, attachment.name);
@@ -2255,7 +2647,9 @@ function ClayStWorkspace() {
       <OnboardingWizard
         user={user}
         accessToken={accessToken}
-        onConnectWorkspace={handleGoogleSignIn}
+        onConnectWorkspace={() =>
+          ensureWorkspaceToken({ interactive: true, forceConsent: false })
+        }
         onCompleteOnboarding={handleCompleteOnboarding}
         onEnterWorkspace={() => setHoldOnboardingSummary(false)}
         onSignOut={logout}
@@ -2284,7 +2678,9 @@ function ClayStWorkspace() {
       <OnboardingWizard
         user={user}
         accessToken={accessToken}
-        onConnectWorkspace={handleGoogleSignIn}
+        onConnectWorkspace={() =>
+          ensureWorkspaceToken({ interactive: true, forceConsent: false })
+        }
         onCompleteOnboarding={handleCompleteOnboarding}
         onEnterWorkspace={() => setHoldOnboardingSummary(false)}
         onSignOut={logout}
@@ -2407,7 +2803,7 @@ function ClayStWorkspace() {
         </div>
 
         {/* Bottom Member Account Summary */}
-        <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5">
+        <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[var(--bg-card)] flex items-center justify-center font-display font-bold text-xs text-[var(--accent-terracotta)] shrink-0">
               {mySidebarName[0].toUpperCase()}
@@ -2418,21 +2814,10 @@ function ClayStWorkspace() {
                 {currentMemberRole === 'admin' ? 'Admin' : 'Member'}
               </div>
               <div className="text-[11px] text-[var(--text-muted)] truncate">
-                {accessToken ? 'Workspace Connected' : 'Firestore Sync Active'}
+                {accessToken ? 'Google sync live' : 'Synced · Cached'}
               </div>
             </div>
           </div>
-
-          {!accessToken && (
-            <button
-              type="button"
-              onClick={() => void handleGoogleSignIn()}
-              className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
-              Connect Calendar/Drive
-            </button>
-          )}
         </div>
       </aside>
 
@@ -2477,24 +2862,19 @@ function ClayStWorkspace() {
 
           {/* Zone 3: 1 Primary Contextual Action */}
           <div className="flex items-center gap-3 shrink-0">
-            {!accessToken ? (
-              <button
-                type="button"
-                onClick={() => void handleGoogleSignIn()}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
-                Connect Google Scopes
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void performCalendarSync()}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Sync Now
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isSyncingCalendar}
+              onClick={() => void performCalendarSync()}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[var(--accent-terracotta)] ${
+                  isSyncingCalendar ? 'animate-spin' : ''
+                }`}
+              />
+              {isSyncingCalendar ? 'Syncing...' : 'Sync Now'}
+            </button>
           </div>
         </header>
 
@@ -2521,7 +2901,9 @@ function ClayStWorkspace() {
                 void performCalendarSync();
               }
             }}
-            onReconnectScopes={() => void handleGoogleSignIn()}
+            onReconnectScopes={() =>
+              void ensureWorkspaceToken({ interactive: true, forceConsent: true })
+            }
             onDismiss={() => setWorkspaceError(null)}
           />
 
@@ -2546,7 +2928,7 @@ function ClayStWorkspace() {
               settings={householdSettings}
               members={members}
               isSyncingCalendar={isSyncingCalendar}
-              lastCalendarSyncAt={lastCalendarSyncAt}
+              lastCalendarSyncAt={effectiveLastCalendarSyncAt}
               hasWorkspaceToken={Boolean(accessToken)}
               onSyncCalendar={() => performCalendarSync()}
               onSelectTask={handleSelectExistingTask}
@@ -2576,7 +2958,12 @@ function ClayStWorkspace() {
               onUpdateMemberRole={handleUpdateMemberRole}
               onRemoveMember={handleRemoveMember}
               onLeaveHousehold={handleLeaveHousehold}
-              onConnectWorkspace={handleGoogleSignIn}
+              onConnectWorkspace={() =>
+                ensureWorkspaceToken({ interactive: true, forceConsent: false })
+              }
+              onReauthorizePermissions={() =>
+                ensureWorkspaceToken({ interactive: true, forceConsent: true })
+              }
               onRunBackupNow={() => handleRunDriveBackup(false)}
               onDownloadLocalBackup={handleDownloadLocalBackup}
               onRestoreBackupPayload={handleRestoreBackupPayload}

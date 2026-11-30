@@ -17,6 +17,8 @@
    - Once an invite reaches terminal status `'accepted'` or `'revoked'`, no further updates are permitted (except Admins syncing `adminUids` or deleting revoked/accepted records if needed; status itself is locked once terminal).
 6. **Strict Schema, Volumetric Bounds & Immutability**:
    - Every string field enforces `.size()`, every list enforces `.size() <= MAX` and element type checks, every single-document path variable enforces `isValidId()`, and immutable fields (`id`, `createdBy`, `createdByUid`, `createdAt`, `joinedAt`) cannot change on update.
+7. **Household Calendar Cache Isolation (`households/{householdId}/calendarCache/{eventId}`)**:
+   - Cached Google Calendar events are strictly gated behind `isHouseholdMember(householdId)` for all reads and writes, enforce strict key/type/size validation via `isValidCalendarCacheEvent`, and forbid non-member reads or shadow field injection.
 
 ## 2. The "Dirty Dozen" Payloads
 
@@ -31,4 +33,4 @@
 9. **Blanket Invite Scraping**: Authenticated outsider attempting unfiltered `list` on `householdInvites` -> `PERMISSION_DENIED`
 10. **Shadow Field Injection on Task Create**: Member creating task with `"isAdmin": true` -> `PERMISSION_DENIED`
 11. **Immutable Field Tampering on Task Update**: Member modifying `createdBy` or `createdAt` on an existing task -> `PERMISSION_DENIED`
-12. **Path ID Poisoning / Array Overflow**: Creating a task with `id: "bad$id"` or 101 items in `subtasks` -> `PERMISSION_DENIED`
+12. **Path ID Poisoning / Array Overflow / Outsider Calendar Cache Read**: Creating a task with `id: "bad$id"`, 101 items in `subtasks`, or outsider `u3` reading `households/h1/calendarCache/ev1` -> `PERMISSION_DENIED`

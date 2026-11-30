@@ -50,7 +50,11 @@ import {
   listUserCalendars,
   parseBackupJsonFile,
 } from '../services/googleWorkspace';
-import { buildHouseholdInviteUrl, VALIDATION_LIMITS } from '../firebase';
+import {
+  buildHouseholdInviteUrl,
+  isSilentRefreshConfigured,
+  VALIDATION_LIMITS,
+} from '../firebase';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PWAInstallCard } from './PWAInstallUI';
 import { PWAInstallState } from '../hooks/usePWAInstall';
@@ -99,6 +103,7 @@ interface SettingsTabProps {
   onRemoveMember: (member: HouseholdMember) => Promise<void>;
   onLeaveHousehold: () => Promise<void>;
   onConnectWorkspace: () => Promise<string | null>;
+  onReauthorizePermissions: () => Promise<string | null>;
   onRunBackupNow: () => Promise<void>;
   onDownloadLocalBackup: () => void;
   onRestoreBackupPayload: (
@@ -133,6 +138,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onRemoveMember,
   onLeaveHousehold,
   onConnectWorkspace,
+  onReauthorizePermissions,
   onRunBackupNow,
   onDownloadLocalBackup,
   onRestoreBackupPayload,
@@ -646,23 +652,29 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </h2>
             </div>
             <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-              Status:{' '}
+              Session:{' '}
               <span
                 className={`font-bold ${
                   hasWorkspaceToken
                     ? 'text-[var(--accent-sage)]'
-                    : 'text-[var(--accent-ochre)]'
+                    : 'text-[var(--text-primary)]'
                 }`}
               >
                 {hasWorkspaceToken
-                  ? 'Connected in memory (Calendar v3 & Drive v3 active)'
-                  : 'Token needed for Calendar, Drive, and auto-sharing'}
+                  ? 'Live in memory (Calendar & Drive ready)'
+                  : 'Ready on demand (cached schedule loaded)'}
+              </span>
+              {' · '}
+              <span>
+                {isSilentRefreshConfigured
+                  ? 'Silent refresh enabled'
+                  : 'Quick 1-click resume'}
               </span>
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {hasWorkspaceToken && (
+            {hasWorkspaceToken ? (
               <button
                 type="button"
                 disabled={isLoadingPickers}
@@ -676,16 +688,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 />
                 Refresh Lists
               </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void onConnectWorkspace()}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Resume Google Session
+              </button>
             )}
             <button
               type="button"
-              onClick={() => void onConnectWorkspace()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+              onClick={() => void onReauthorizePermissions()}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              {hasWorkspaceToken
-                ? 'Reconnect Google Scopes'
-                : 'Connect Calendar & Drive'}
+              <KeyRound className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+              Grant / Update Permissions
             </button>
           </div>
         </div>
@@ -1494,6 +1513,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </span>
                   , add your Vercel origin under Authorized JavaScript Origins
                   so Google Calendar &amp; Drive sign-in popups succeed.
+                </li>
+                <li>
+                  For zero-click background Google Calendar &amp; Drive refresh
+                  on every reload, set{' '}
+                  <code className="font-mono">VITE_GOOGLE_OAUTH_CLIENT_ID</code>{' '}
+                  in Vercel to your Google Cloud OAuth 2.0 Web Client ID (status:{' '}
+                  <span className="font-bold text-[var(--text-primary)]">
+                    {isSilentRefreshConfigured ? 'Configured' : 'Not set'}
+                  </span>
+                  ).
                 </li>
                 <li>
                   Optional: Set{' '}

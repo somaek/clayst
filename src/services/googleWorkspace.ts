@@ -319,11 +319,17 @@ export function buildCalendarEventBody(
   } else {
     const startIso = task.dueDate.toISOString();
     const endDate = new Date(task.dueDate.getTime() + 60 * 60 * 1000);
+    const timeZone =
+      typeof Intl !== 'undefined'
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : undefined;
     return {
       summary: task.title,
       description,
-      start: { dateTime: startIso },
-      end: { dateTime: endDate.toISOString() },
+      start: timeZone ? { dateTime: startIso, timeZone } : { dateTime: startIso },
+      end: timeZone
+        ? { dateTime: endDate.toISOString(), timeZone }
+        : { dateTime: endDate.toISOString() },
     };
   }
 }
