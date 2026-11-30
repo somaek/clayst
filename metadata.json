@@ -1,0 +1,6 @@
+{
+  "name": "Clay St",
+  "description": "A cozy shared household task manager for two partners with offline Firestore sync, two-way Google Calendar integration, and Google Drive attachments and backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

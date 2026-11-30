@@ -1,0 +1,502 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Bootstrapped owner check for legacy shared_home migration
+    function isBootstrappedOwner() {
+      return isVerifiedEmail() && userEmailLower() == 'ryansyates@gmail.com';
+    }
+
+    // Master Gate helpers for multi-user household membership & RBAC
+    function isHouseholdMember(householdId) {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid));
+    }
+
+    function isHouseholdAdmin(householdId) {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'activeHouseholdId', 'updatedAt'])
+        && data.uid is string && data.uid == uid && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('activeHouseholdId' in data) || data.activeHouseholdId == null || (data.activeHouseholdId is string && isValidId(data.activeHouseholdId)))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Household
+    function isValidHousehold(data, householdId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'createdByUid',
+          'sharedCalendarId',
+          'sharedDriveFolderId',
+          'inviteCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'createdByUid',
+          'sharedCalendarId',
+          'sharedCalendarName',
+          'sharedDriveFolderId',
+          'sharedDriveFolderName',
+          'inviteCode',
+          'autoDailyBackup',
+          'lastBackupAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == householdId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.sharedCalendarId is string && data.sharedCalendarId.size() <= 256
+        && (!('sharedCalendarName' in data) || data.sharedCalendarName == null || (data.sharedCalendarName is string && data.sharedCalendarName.size() <= 256))
+        && data.sharedDriveFolderId is string && data.sharedDriveFolderId.size() <= 256
+        && (!('sharedDriveFolderName' in data) || data.sharedDriveFolderName == null || (data.sharedDriveFolderName is string && data.sharedDriveFolderName.size() <= 256))
+        && data.inviteCode is string && data.inviteCode.size() >= 8 && data.inviteCode.size() <= 64 && isValidId(data.inviteCode)
+        && (!('autoDailyBackup' in data) || data.autoDailyBackup is bool)
+        && (!('lastBackupAt' in data) || data.lastBackupAt == null || data.lastBackupAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: HouseholdMember
+    function isValidHouseholdMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'inviteId', 'invitedByUid', 'joinedAt'])
+        && data.uid is string && data.uid == memberUid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.role is string && (data.role == 'admin' || data.role == 'member')
+        && (!('inviteId' in data) || data.inviteId == null || (data.inviteId is string && isValidId(data.inviteId)))
+        && (!('invitedByUid' in data) || data.invitedByUid == null || (data.invitedByUid is string && isValidId(data.invitedByUid)))
+        && data.joinedAt is timestamp;
+    }
+
+    // Validation Blueprint: HouseholdInvite
+    function isValidHouseholdInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id',
+          'householdId',
+          'householdName',
+          'inviteeEmail',
+          'role',
+          'inviteToken',
+          'invitedByUid',
+          'invitedByName',
+          'adminUids',
+          'calendarShared',
+          'driveShared',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'householdId',
+          'householdName',
+          'inviteeEmail',
+          'inviteeName',
+          'role',
+          'inviteToken',
+          'invitedByUid',
+          'invitedByEmail',
+          'invitedByName',
+          'adminUids',
+          'calendarShared',
+          'driveShared',
+          'status',
+          'acceptedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == inviteId && isValidId(data.id)
+        && data.householdId is string && isValidId(data.householdId)
+        && data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 120
+        && data.inviteeEmail is string && data.inviteeEmail.size() >= 3 && data.inviteeEmail.size() <= 256
+        && (!('inviteeName' in data) || data.inviteeName == null || (data.inviteeName is string && data.inviteeName.size() <= 120))
+        && data.role is string && (data.role == 'admin' || data.role == 'member')
+        && data.inviteToken is string && data.inviteToken.size() >= 8 && data.inviteToken.size() <= 64 && isValidId(data.inviteToken)
+        && data.invitedByUid is string && isValidId(data.invitedByUid)
+        && (!('invitedByEmail' in data) || data.invitedByEmail == null || (data.invitedByEmail is string && data.invitedByEmail.size() <= 256))
+        && data.invitedByName is string && data.invitedByName.size() >= 1 && data.invitedByName.size() <= 120
+        && data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 10 && data.adminUids[0] is string
+        && data.calendarShared is bool
+        && data.driveShared is bool
+        && data.status is string && (data.status == 'pending' || data.status == 'accepted' || data.status == 'revoked')
+        && (!('acceptedByUid' in data) || data.acceptedByUid == null || (data.acceptedByUid is string && isValidId(data.acceptedByUid)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Task
+    function isValidTask(data, taskId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'description',
+          'assignee',
+          'isAllDay',
+          'subtasks',
+          'attachments',
+          'isCompleted',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'description',
+          'nextStep',
+          'assignee',
+          'dueDate',
+          'isAllDay',
+          'subtasks',
+          'attachments',
+          'calendarEventId',
+          'isCompleted',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == taskId && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.description is string && data.description.size() <= 5000
+        && (!('nextStep' in data) || data.nextStep == null || (data.nextStep is string && data.nextStep.size() <= 300))
+        && data.assignee is string && data.assignee.size() >= 1 && data.assignee.size() <= 256
+        && (!('dueDate' in data) || data.dueDate == null || data.dueDate is timestamp)
+        && data.isAllDay is bool
+        && data.subtasks is list && data.subtasks.size() <= 100
+        && (data.subtasks.size() == 0 || data.subtasks[0] is map)
+        && data.attachments is list && data.attachments.size() <= 50
+        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (!('calendarEventId' in data) || data.calendarEventId == null || (data.calendarEventId is string && data.calendarEventId.size() <= 256))
+        && data.isCompleted is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 256
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Startup connectivity check path
+    match /test/connection {
+      allow get: if isVerifiedEmail();
+    }
+
+    // Private User Profiles (PII isolated to owner UID)
+    match /userProfiles/{uid} {
+      allow get: if isVerifiedEmail() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isVerifiedEmail()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().email == userEmailLower()
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == userEmailLower()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'activeHouseholdId',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Multi-User Households
+    match /households/{householdId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(householdId)
+        && (
+          isHouseholdMember(householdId)
+          || (householdId == 'shared_home' && isBootstrappedOwner())
+        );
+      allow list: if false;
+      allow create: if isVerifiedEmail()
+        && isValidId(householdId)
+        && isValidHousehold(incoming(), householdId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid)).data.role == 'admin';
+      allow update: if isVerifiedEmail()
+        && isValidId(householdId)
+        && isValidHousehold(incoming(), householdId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Household Admin can update household configuration
+          (isHouseholdAdmin(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'sharedCalendarId',
+            'sharedCalendarName',
+            'sharedDriveFolderId',
+            'sharedDriveFolderName',
+            'inviteCode',
+            'autoDailyBackup',
+            'lastBackupAt',
+            'updatedAt'
+          ]))
+          ||
+          // Tier 2: Standard Member can update lastBackupAt after running a backup
+          (isHouseholdMember(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastBackupAt',
+            'updatedAt'
+          ]))
+        );
+      allow delete: if false;
+
+      // Legacy config path preserved read-only for owner migration
+      match /config/{configId} {
+        allow get: if isBootstrappedOwner() && householdId == 'shared_home' && configId == 'settings';
+        allow list, create, update, delete: if false;
+      }
+
+      // Household Members Subcollection (Master Gate source of truth)
+      match /members/{memberUid} {
+        allow get: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isHouseholdMember(householdId);
+        allow list: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isHouseholdMember(householdId);
+        allow create: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && memberUid == request.auth.uid
+          && isValidHouseholdMember(incoming(), memberUid)
+          && incoming().email == userEmailLower()
+          && incoming().joinedAt == request.time
+          && (
+            // Branch A: User 1 creating a new household atomically in the same batch
+            (
+              incoming().role == 'admin'
+              && existsAfter(/databases/$(database)/documents/households/$(householdId))
+              && getAfter(/databases/$(database)/documents/households/$(householdId)).data.createdByUid == request.auth.uid
+            )
+            ||
+            // Branch B: Invited user atomically redeeming a verified pending invite
+            (
+              'inviteId' in incoming()
+              && incoming().inviteId is string
+              && isValidId(incoming().inviteId)
+              && exists(/databases/$(database)/documents/householdInvites/$(incoming().inviteId))
+              && get(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.householdId == householdId
+              && get(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.inviteeEmail == userEmailLower()
+              && get(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.role == incoming().role
+              && getAfter(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.status == 'accepted'
+              && getAfter(/databases/$(database)/documents/householdInvites/$(incoming().inviteId)).data.acceptedByUid == request.auth.uid
+            )
+            ||
+            // Branch C: Legacy owner migrating shared_home
+            (
+              householdId == 'shared_home'
+              && isBootstrappedOwner()
+              && incoming().role == 'admin'
+            )
+          );
+        allow update: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isValidHouseholdMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            // Tier 1: Household Admin can update member role or display name
+            (isHouseholdAdmin(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']))
+            ||
+            // Tier 2: Member can update their own displayName or photoURL
+            (memberUid == request.auth.uid && isHouseholdMember(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL']))
+          );
+        allow delete: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && (
+            // Admin removing a member or Member leaving household
+            isHouseholdAdmin(householdId)
+            || (memberUid == request.auth.uid && isHouseholdMember(householdId))
+          );
+      }
+
+      // Shared Household Tasks Subcollection
+      match /tasks/{taskId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && (
+            isHouseholdMember(householdId)
+            || (householdId == 'shared_home' && isBootstrappedOwner())
+          );
+        allow list: if isVerifiedEmail()
+          && isValidId(householdId)
+          && (
+            isHouseholdMember(householdId)
+            || (householdId == 'shared_home' && isBootstrappedOwner())
+          );
+        allow create: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isValidTask(incoming(), taskId)
+          && isHouseholdMember(householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isValidTask(incoming(), taskId)
+          && isHouseholdMember(householdId)
+          && incoming().id == existing().id
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'description',
+            'nextStep',
+            'assignee',
+            'dueDate',
+            'isAllDay',
+            'subtasks',
+            'attachments',
+            'calendarEventId',
+            'isCompleted',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isHouseholdMember(householdId);
+      }
+    }
+
+    // Email-Matched Household Invitations
+    match /householdInvites/{inviteId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(inviteId)
+        && (
+          existing().inviteeEmail == userEmailLower()
+          || request.auth.uid in existing().adminUids
+          || isHouseholdAdmin(existing().householdId)
+        );
+      allow list: if isVerifiedEmail()
+        && (
+          existing().inviteeEmail == userEmailLower()
+          || request.auth.uid in existing().adminUids
+        );
+      allow create: if isVerifiedEmail()
+        && isValidId(inviteId)
+        && isValidHouseholdInvite(incoming(), inviteId)
+        && incoming().invitedByUid == request.auth.uid
+        && request.auth.uid in incoming().adminUids
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isHouseholdAdmin(incoming().householdId)
+          || (
+            // Allow User 1 creating initial invites atomically with household setup
+            existsAfter(/databases/$(database)/documents/households/$(incoming().householdId))
+            && getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.createdByUid == request.auth.uid
+          )
+        );
+      allow update: if isVerifiedEmail()
+        && isValidId(inviteId)
+        && isValidHouseholdInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().householdId == existing().householdId
+        && incoming().inviteeEmail == existing().inviteeEmail
+        && incoming().invitedByUid == existing().invitedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Invitee atomically accepts a pending invite (terminal state transition)
+          (
+            existing().status == 'pending'
+            && existing().inviteeEmail == userEmailLower()
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/households/$(existing().householdId)/members/$(request.auth.uid))
+          )
+          ||
+          // Action 2: Household Admin revokes a pending invite (terminal state transition)
+          (
+            existing().status == 'pending'
+            && isHouseholdAdmin(existing().householdId)
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 3: Household Admin updates sharing flags or adminUids on a pending invite
+          (
+            existing().status == 'pending'
+            && isHouseholdAdmin(existing().householdId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'calendarShared',
+              'driveShared',
+              'adminUids',
+              'role',
+              'inviteeName',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedEmail()
+        && isValidId(inviteId)
+        && isHouseholdAdmin(existing().householdId);
+    }
+  }
+}

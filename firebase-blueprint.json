@@ -1,0 +1,418 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile storing verified email and active household pointer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Lowercase verified Google email address",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile avatar URL",
+          "maxLength": 512
+        },
+        "activeHouseholdId": {
+          "type": "string",
+          "description": "Nullable ID of the user's active household",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": ["uid", "email", "displayName", "updatedAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Root household document holding shared Google Calendar, shared Drive folder, backup configuration, and invite code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Household ID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Household display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of User 1 who created the household",
+          "maxLength": 128
+        },
+        "sharedCalendarId": {
+          "type": "string",
+          "description": "Google Calendar ID used for shared two-way event sync",
+          "maxLength": 256
+        },
+        "sharedCalendarName": {
+          "type": "string",
+          "description": "Human-friendly name of the shared Google Calendar",
+          "maxLength": 256
+        },
+        "sharedDriveFolderId": {
+          "type": "string",
+          "description": "Google Drive folder ID used for shared attachments and JSON backups",
+          "maxLength": 256
+        },
+        "sharedDriveFolderName": {
+          "type": "string",
+          "description": "Human-friendly name of the shared Google Drive folder",
+          "maxLength": 256
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Random household invite token embedded in shareable invite URLs",
+          "maxLength": 64
+        },
+        "autoDailyBackup": {
+          "type": "boolean",
+          "description": "Whether automatic daily Google Drive JSON backups are enabled while open"
+        },
+        "lastBackupAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of the most recent Google Drive JSON backup"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when household was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "createdByUid",
+        "sharedCalendarId",
+        "sharedDriveFolderId",
+        "inviteCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Active member record in a household subcollection enforcing Admin and Member RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Lowercase verified Google email address",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Short display name shown on tasks and schedule",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google avatar URL",
+          "maxLength": 512
+        },
+        "role": {
+          "type": "string",
+          "description": "Household RBAC role",
+          "enum": ["admin", "member"]
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "Optional invite ID redeemed when joining",
+          "maxLength": 128
+        },
+        "invitedByUid": {
+          "type": "string",
+          "description": "UID of the admin who invited this member",
+          "maxLength": 128
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member joined"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "joinedAt"]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Email-matched pending, accepted, or revoked invitation to join a household.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Invite ID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "householdId": {
+          "type": "string",
+          "description": "Target household ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "householdName": {
+          "type": "string",
+          "description": "Target household display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "inviteeEmail": {
+          "type": "string",
+          "description": "Normalized lowercase Google email address of the invited user",
+          "minLength": 3,
+          "maxLength": 256
+        },
+        "inviteeName": {
+          "type": "string",
+          "description": "Friendly display name for the invited member",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Role to assign upon joining",
+          "enum": ["admin", "member"]
+        },
+        "inviteToken": {
+          "type": "string",
+          "description": "Household invite token embedded in the copyable invite URL",
+          "maxLength": 64
+        },
+        "invitedByUid": {
+          "type": "string",
+          "description": "UID of the inviting admin",
+          "maxLength": 128
+        },
+        "invitedByEmail": {
+          "type": "string",
+          "description": "Email of the inviting admin",
+          "maxLength": 256
+        },
+        "invitedByName": {
+          "type": "string",
+          "description": "Display name of the inviting admin",
+          "maxLength": 120
+        },
+        "adminUids": {
+          "type": "array",
+          "description": "Bounded list (max 10) of household admin UIDs authorized to list/manage this invite"
+        },
+        "calendarShared": {
+          "type": "boolean",
+          "description": "Whether Google Calendar ACL sharing succeeded"
+        },
+        "driveShared": {
+          "type": "boolean",
+          "description": "Whether Google Drive folder permission sharing succeeded"
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status of the invitation",
+          "enum": ["pending", "accepted", "revoked"]
+        },
+        "acceptedByUid": {
+          "type": "string",
+          "description": "Nullable UID of the user who accepted the invite",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": [
+        "id",
+        "householdId",
+        "householdName",
+        "inviteeEmail",
+        "role",
+        "inviteToken",
+        "invitedByUid",
+        "invitedByName",
+        "adminUids",
+        "calendarShared",
+        "driveShared",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseholdSettings": {
+      "title": "HouseholdSettings",
+      "description": "Legacy Clay St household configuration path preserved for seamless migration.",
+      "type": "object",
+      "properties": {
+        "sharedCalendarId": { "type": "string", "maxLength": 256 },
+        "sharedDriveFolderId": { "type": "string", "maxLength": 256 },
+        "memberNames": { "type": "object" },
+        "user1Email": { "type": "string", "maxLength": 256 },
+        "user2Email": { "type": "string", "maxLength": 256 },
+        "autoDailyBackup": { "type": "boolean" },
+        "lastBackupAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sharedCalendarId",
+        "sharedDriveFolderId",
+        "memberNames",
+        "user1Email",
+        "user2Email",
+        "updatedAt"
+      ]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "A shared household task with immediate next step, dynamic member assignment, optional due date, subtasks, Drive/link attachments, and Google Calendar link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique task identifier matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Primary task title",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Multi-line notes and details for the task",
+          "maxLength": 5000
+        },
+        "nextStep": {
+          "type": "string",
+          "description": "Optional short immediate next action callout",
+          "maxLength": 300
+        },
+        "assignee": {
+          "type": "string",
+          "description": "Unclaimed ('EITHER'), legacy ('USER_1'/'USER_2'), or assigned member email/UID",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "dueDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional due timestamp for the task"
+        },
+        "isAllDay": {
+          "type": "boolean",
+          "description": "Whether the due date represents an all-day event"
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Bounded checklist of subtasks ({ id, title, isCompleted })"
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Bounded list of Drive file or web link attachments"
+        },
+        "calendarEventId": {
+          "type": "string",
+          "description": "Nullable Google Calendar event ID linked to this task",
+          "maxLength": 256
+        },
+        "isCompleted": {
+          "type": "boolean",
+          "description": "Whether the task is completed"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Email or UID of the household member who created the task",
+          "maxLength": 256
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "assignee",
+        "isAllDay",
+        "subtasks",
+        "attachments",
+        "isCompleted",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile and active household pointer"
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Household root document storing shared Calendar, Drive folder, and backup settings"
+    },
+    "/households/{householdId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/HouseholdMember" },
+      "description": "Scalable household membership subcollection enforcing Admin and Member roles"
+    },
+    "/households/{householdId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Shared household tasks collection scoped to each household"
+    },
+    "/households/{householdId}/config/{configId}": {
+      "schema": { "$ref": "#/entities/HouseholdSettings" },
+      "description": "Legacy household settings document preserved for seamless owner migration"
+    },
+    "/householdInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/HouseholdInvite" },
+      "description": "Email-matched invitations supporting auto-join and copyable invite links"
+    }
+  }
+}
