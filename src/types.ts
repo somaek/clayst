@@ -1,5 +1,7 @@
 export type HouseholdRole = 'admin' | 'member';
 
+export type HouseholdCalendarMode = 'shared' | 'primary';
+
 // Supports 'EITHER' (unclaimed), legacy 'USER_1' / 'USER_2', or any member's lowercase email
 export type AssigneeType = string;
 
@@ -53,6 +55,7 @@ export interface Household {
   id: string;
   name: string;
   createdByUid: string;
+  calendarMode: HouseholdCalendarMode;
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -101,6 +104,7 @@ export interface HouseholdInvite {
 export interface HouseholdSettings {
   householdId: string;
   householdName: string;
+  calendarMode: HouseholdCalendarMode;
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -113,6 +117,22 @@ export interface HouseholdSettings {
   lastBackupAt: Date | null;
   lastCalendarSyncAt?: Date | null;
   updatedAt: Date;
+}
+
+export interface PrimaryCalendarLink {
+  taskId: string;
+  householdId: string;
+  ownerUid: string;
+  googleEventId: string;
+  lastSyncedTaskUpdatedAt: Date;
+  updatedAt: Date;
+}
+
+export interface PendingPrimarySyncSummary {
+  toCreate: HouseholdTask[];
+  toUpdate: Array<{ task: HouseholdTask; link: PrimaryCalendarLink }>;
+  toDelete: PrimaryCalendarLink[];
+  totalCount: number;
 }
 
 export interface CalendarEventItem {
@@ -159,6 +179,7 @@ export interface WorkspaceShareOutcome {
 
 export interface BackupHouseholdSnapshot {
   name: string;
+  calendarMode?: HouseholdCalendarMode;
   sharedCalendarId: string;
   sharedCalendarName?: string;
   sharedDriveFolderId: string;

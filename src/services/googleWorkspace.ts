@@ -6,6 +6,7 @@ import {
   DriveBackupFile,
   DriveFolderEntry,
   Household,
+  HouseholdCalendarMode,
   HouseholdMember,
   HouseholdRole,
   HouseholdSettings,
@@ -550,8 +551,21 @@ export async function shareHouseholdResourcesWithMember(
   calendarId: string,
   driveFolderId: string,
   email: string,
-  role: HouseholdRole
+  role: HouseholdRole,
+  calendarMode: HouseholdCalendarMode = 'shared'
 ): Promise<WorkspaceShareOutcome> {
+  if (calendarMode === 'primary') {
+    const driveRes = await shareDriveFolderWithMember(token, driveFolderId, email);
+    return {
+      email: email.trim().toLowerCase(),
+      calendarShared: true,
+      calendarNote: "Uses each member's own Primary Calendar (no shared calendar ACL needed).",
+      driveShared: driveRes.shared,
+      driveNote: driveRes.note,
+      driveManualUrl: driveRes.manualUrl,
+    };
+  }
+
   const [calRes, driveRes] = await Promise.all([
     shareGoogleCalendarWithMember(token, calendarId, email, role),
     shareDriveFolderWithMember(token, driveFolderId, email),
@@ -1008,6 +1022,7 @@ export function buildBackupPayload(
     household: household
       ? {
           name: household.name,
+          calendarMode: household.calendarMode || 'shared',
           sharedCalendarId: household.sharedCalendarId,
           sharedCalendarName: household.sharedCalendarName,
           sharedDriveFolderId: household.sharedDriveFolderId,
@@ -1086,6 +1101,8 @@ export async function parseBackupJsonFile(file: File): Promise<BackupPayload> {
     household: parsed.household
       ? {
           name: String(parsed.household.name || 'Clay St Home'),
+          calendarMode:
+            parsed.household.calendarMode === 'primary' ? 'primary' : 'shared',
           sharedCalendarId: String(parsed.household.sharedCalendarId || 'primary'),
           sharedCalendarName: String(parsed.household.sharedCalendarName || ''),
           sharedDriveFolderId: String(parsed.household.sharedDriveFolderId || ''),

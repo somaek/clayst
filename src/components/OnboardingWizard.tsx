@@ -24,6 +24,7 @@ import {
   BackupPayload,
   CalendarListEntry,
   DriveFolderEntry,
+  HouseholdCalendarMode,
   HouseholdRole,
   WorkspaceShareOutcome,
 } from '../types';
@@ -47,6 +48,7 @@ export interface OnboardingInviteDraft {
 
 export interface CompleteOnboardingPayload {
   householdName: string;
+  calendarMode: HouseholdCalendarMode;
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -98,10 +100,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   const [step, setStep] = useState<WizardStep>(1);
 
-  // Step 1: Household Name & Shared Calendar
+  // Step 1: Household Name & Calendar Mode
   const [householdName, setHouseholdName] = useState(
     `${firstName}'s Household`
   );
+  const [householdCalendarMode, setHouseholdCalendarMode] =
+    useState<HouseholdCalendarMode>('shared');
   const [calendarMode, setCalendarMode] = useState<'existing' | 'create'>(
     'existing'
   );
@@ -257,6 +261,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       setImportedBackup(parsed);
       if (parsed.household) {
         if (parsed.household.name) setHouseholdName(parsed.household.name);
+        if (parsed.household.calendarMode) {
+          setHouseholdCalendarMode(parsed.household.calendarMode);
+        }
         if (parsed.household.sharedCalendarId) {
           setSelectedCalendarId(parsed.household.sharedCalendarId);
           setSelectedCalendarName(
@@ -413,6 +420,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         householdName: householdName
           .trim()
           .slice(0, VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH),
+        calendarMode: householdCalendarMode,
         sharedCalendarId: selectedCalendarId.trim() || 'primary',
         sharedCalendarName:
           selectedCalendarName.trim() || selectedCalendarId.trim() || 'Primary Calendar',
@@ -450,8 +458,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const stepsMeta = [
     {
       num: 1 as WizardStep,
-      title: 'Shared Calendar',
-      subtitle: 'Pick or create your household calendar',
+      title: 'Calendar Setup',
+      subtitle:
+        householdCalendarMode === 'primary'
+          ? 'Each member uses their Primary Calendar'
+          : 'Pick or create your shared calendar',
     },
     {
       num: 2 as WizardStep,
@@ -622,16 +633,17 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </div>
             )}
 
-            {/* STEP 1: Household Name & Shared Google Calendar */}
+            {/* STEP 1: Household Name & Calendar Setup */}
             {step === 1 && (
               <div className="space-y-4">
                 <div>
                   <h2 className="text-xl font-display font-semibold text-[var(--text-primary)]">
-                    1. Name your household &amp; shared Calendar
+                    1. Name your household &amp; choose Calendar mode
                   </h2>
                   <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
-                    Tasks with due dates stay in two-way sync with this Google
-                    Calendar for everyone in your household.
+                    Choose whether Clay St tasks sync to one shared Google
+                    Calendar or populate each member&apos;s own Primary Google
+                    Calendar. You can switch later in Settings.
                   </p>
                 </div>
 
@@ -653,7 +665,66 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   />
                 </div>
 
-                {/* Segmented Mode Toggle: Pick Existing vs Create New Calendar */}
+                {/* Household Calendar Mode Selector */}
+                <div className="space-y-2">
+                  <span className="text-sm font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
+                    How should tasks sync with Google Calendar?
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setHouseholdCalendarMode('shared')}
+                      className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer space-y-1 ${
+                        householdCalendarMode === 'shared'
+                          ? 'bg-[var(--accent-ochre-bg)] border-[var(--accent-terracotta)]'
+                          : 'bg-[var(--bg-container)] border-[var(--border-subtle)] hover:border-[var(--border-input)]'
+                      }`}
+                    >
+                      <div className="text-[15px] font-bold text-[var(--text-primary)]">
+                        Shared Household Calendar
+                      </div>
+                      <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                        All shared tasks sync to one shared Google Calendar that
+                        everyone in the household sees together.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setHouseholdCalendarMode('primary')}
+                      className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer space-y-1 ${
+                        householdCalendarMode === 'primary'
+                          ? 'bg-[var(--accent-ochre-bg)] border-[var(--accent-terracotta)]'
+                          : 'bg-[var(--bg-container)] border-[var(--border-subtle)] hover:border-[var(--border-input)]'
+                      }`}
+                    >
+                      <div className="text-[15px] font-bold text-[var(--text-primary)]">
+                        Each Member&apos;s Primary Calendar
+                      </div>
+                      <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                        Shared tasks populate each member&apos;s own Primary
+                        Calendar. Schedule shows Clay St tasks plus only your
+                        own personal events.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {householdCalendarMode === 'primary' ? (
+                  <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-1.5 text-sm text-[var(--text-secondary)] leading-snug">
+                    <div className="font-bold text-[var(--text-primary)]">
+                      No shared Google Calendar needed
+                    </div>
+                    <p>
+                      Each member automatically syncs dated household tasks (and
+                      their own private tasks) directly to their own Primary
+                      Google Calendar when using Clay St. Your partner&apos;s
+                      personal primary calendar events remain completely private.
+                    </p>
+                  </div>
+                ) : (
+                /* Segmented Mode Toggle: Pick Existing vs Create New Calendar */
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
@@ -803,6 +874,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 <div className="pt-3 border-t border-[var(--border-subtle)] flex justify-end">
                   <button
@@ -1006,9 +1078,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   </h2>
                   <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                     Invited people automatically join when they sign in with
-                    their Google email—or via your copyable invite link. We&apos;ll
-                    also share your Calendar and Drive folder with them after
-                    you confirm.
+                    their Google email—or via your copyable invite link.{' '}
+                    {householdCalendarMode === 'primary'
+                      ? selectedFolderId.trim()
+                        ? "We'll also share your Drive folder with them after you confirm (each member uses their own Primary Calendar)."
+                        : 'Each member will sync household tasks to their own Primary Google Calendar.'
+                      : "We'll also share your Calendar and Drive folder with them after you confirm."}
                   </p>
                 </div>
 
@@ -1263,7 +1338,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                   : 'text-[var(--accent-ochre)] font-semibold'
                               }
                             >
-                              {outcome.calendarShared
+                              {householdCalendarMode === 'primary'
+                                ? 'Uses own Primary Calendar'
+                                : outcome.calendarShared
                                 ? 'Calendar shared'
                                 : 'Calendar manual share needed'}
                             </span>
@@ -1355,13 +1432,31 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         isOpen={showFinishConfirm}
         title={`Invite ${pendingInviteCount} ${
           pendingInviteCount === 1 ? 'person' : 'people'
-        } & Share Google Resources?`}
-        description={`Clay St will invite ${collectValidatedInvites()
-          .invites.map((i) => i.email)
-          .join(', ')} to "${householdName.trim()}" and automatically share your selected Google Calendar${
-          selectedFolderId.trim() ? ' and Google Drive folder' : ''
-        } with edit access.`}
-        confirmLabel="Confirm & Share"
+        }${
+          householdCalendarMode === 'primary' && !selectedFolderId.trim()
+            ? ' & Create Household?'
+            : ' & Share Google Resources?'
+        }`}
+        description={
+          householdCalendarMode === 'primary'
+            ? `Clay St will invite ${collectValidatedInvites()
+                .invites.map((i) => i.email)
+                .join(', ')} to "${householdName.trim()}"${
+                selectedFolderId.trim()
+                  ? ' and share your selected Google Drive folder with edit access'
+                  : ''
+              }. Each member will sync tasks to their own Primary Google Calendar.`
+            : `Clay St will invite ${collectValidatedInvites()
+                .invites.map((i) => i.email)
+                .join(', ')} to "${householdName.trim()}" and automatically share your selected Google Calendar${
+                selectedFolderId.trim() ? ' and Google Drive folder' : ''
+              } with edit access.`
+        }
+        confirmLabel={
+          householdCalendarMode === 'primary' && !selectedFolderId.trim()
+            ? 'Confirm & Create'
+            : 'Confirm & Share'
+        }
         onCancel={() => setShowFinishConfirm(false)}
         onConfirm={() => void executeFinish()}
       />

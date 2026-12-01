@@ -79,6 +79,7 @@ service cloud.firestore {
           'id',
           'name',
           'createdByUid',
+          'calendarMode',
           'sharedCalendarId',
           'sharedCalendarName',
           'sharedDriveFolderId',
@@ -93,6 +94,7 @@ service cloud.firestore {
         && data.id is string && data.id == householdId && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.createdByUid is string && isValidId(data.createdByUid)
+        && (!('calendarMode' in data) || data.calendarMode == 'shared' || data.calendarMode == 'primary')
         && data.sharedCalendarId is string && data.sharedCalendarId.size() <= 256
         && (!('sharedCalendarName' in data) || data.sharedCalendarName == null || (data.sharedCalendarName is string && data.sharedCalendarName.size() <= 256))
         && data.sharedDriveFolderId is string && data.sharedDriveFolderId.size() <= 256
@@ -282,7 +284,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: CalendarCacheEvent
+    // Validation Blueprint: CalendarCacheEvent (Household shared calendar cache)
     function isValidCalendarCacheEvent(data, eventId) {
       return data.keys().hasAll([
           'id',
@@ -319,6 +321,74 @@ service cloud.firestore {
         && (!('htmlLink' in data) || data.htmlLink == null || (data.htmlLink is string && data.htmlLink.size() <= 512))
         && data.updated is timestamp
         && data.syncedAt is timestamp;
+    }
+
+    // Validation Blueprint: PrimaryCalendarCacheEvent (Owner-only personal Primary Calendar cache)
+    function isValidPrimaryCalendarCacheEvent(data, eventId, uid) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'googleEventId',
+          'calendarId',
+          'summary',
+          'description',
+          'start',
+          'isAllDay',
+          'updated',
+          'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'googleEventId',
+          'calendarId',
+          'summary',
+          'description',
+          'start',
+          'end',
+          'isAllDay',
+          'htmlLink',
+          'updated',
+          'syncedAt'
+        ])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == uid && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.googleEventId is string && data.googleEventId.size() >= 1 && data.googleEventId.size() <= 256
+        && data.calendarId is string && data.calendarId.size() >= 1 && data.calendarId.size() <= 256
+        && data.summary is string && data.summary.size() <= 500
+        && data.description is string && data.description.size() <= 5000
+        && data.start is timestamp
+        && (!('end' in data) || data.end == null || data.end is timestamp)
+        && data.isAllDay is bool
+        && (!('htmlLink' in data) || data.htmlLink == null || (data.htmlLink is string && data.htmlLink.size() <= 512))
+        && data.updated is timestamp
+        && data.syncedAt is timestamp;
+    }
+
+    // Validation Blueprint: PrimaryCalendarLink (Owner-only shared task -> Primary Calendar event mapping)
+    function isValidPrimaryCalendarLink(data, taskId, uid) {
+      return data.keys().hasAll([
+          'taskId',
+          'householdId',
+          'ownerUid',
+          'googleEventId',
+          'lastSyncedTaskUpdatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'taskId',
+          'householdId',
+          'ownerUid',
+          'googleEventId',
+          'lastSyncedTaskUpdatedAt',
+          'updatedAt'
+        ])
+        && data.taskId is string && data.taskId == taskId && isValidId(data.taskId)
+        && data.householdId is string && isValidId(data.householdId)
+        && data.ownerUid is string && data.ownerUid == uid && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.googleEventId is string && data.googleEventId.size() >= 1 && data.googleEventId.size() <= 256
+        && data.lastSyncedTaskUpdatedAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // Startup connectivity check path
@@ -399,6 +469,75 @@ service cloud.firestore {
           && request.auth.uid == uid
           && existing().ownerUid == request.auth.uid;
       }
+
+      // Owner-Only Primary Google Calendar Cache Subcollection (Strictly unreadable by partners)
+      match /primaryCalendarCache/{eventId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(eventId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow list: if isVerifiedEmail()
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow create: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(eventId)
+          && request.auth.uid == uid
+          && isValidPrimaryCalendarCacheEvent(incoming(), eventId, uid);
+        allow update: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(eventId)
+          && request.auth.uid == uid
+          && isValidPrimaryCalendarCacheEvent(incoming(), eventId, uid)
+          && existing().ownerUid == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid;
+        allow delete: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(eventId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      // Owner-Only Primary Calendar Links Subcollection (Shared task -> member's primary event ID)
+      match /primaryCalendarLinks/{taskId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow list: if isVerifiedEmail()
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow create: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && isValidPrimaryCalendarLink(incoming(), taskId, uid)
+          && isHouseholdMember(incoming().householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && isValidPrimaryCalendarLink(incoming(), taskId, uid)
+          && existing().ownerUid == request.auth.uid
+          && incoming().taskId == existing().taskId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().householdId == existing().householdId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'googleEventId',
+            'lastSyncedTaskUpdatedAt',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+      }
     }
 
     // Multi-User Households
@@ -426,9 +565,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Household Admin can update household configuration
+          // Tier 1: Household Admin can update household configuration including calendarMode
           (isHouseholdAdmin(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'name',
+            'calendarMode',
             'sharedCalendarId',
             'sharedCalendarName',
             'sharedDriveFolderId',

@@ -10,6 +10,8 @@ import {
   Clock,
   UserCheck,
   Lock,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   CalendarEventItem,
@@ -22,6 +24,8 @@ import { getAssigneeDisplayLabel } from '../services/googleWorkspace';
 interface ScheduleTabProps {
   tasks: HouseholdTask[];
   calendarEvents: CalendarEventItem[];
+  linkedEventIds?: Set<string>;
+  primaryLinkTaskIds?: Set<string>;
   settings: HouseholdSettings;
   members: HouseholdMember[];
   isSyncingCalendar: boolean;
@@ -31,7 +35,10 @@ interface ScheduleTabProps {
   onSelectTask: (task: HouseholdTask) => void;
   onToggleTaskComplete: (task: HouseholdTask) => Promise<void>;
   onClaimTask: (task: HouseholdTask) => Promise<void>;
-  onTrackCalendarEvent: (event: CalendarEventItem) => Promise<void>;
+  onTrackCalendarEvent: (
+    event: CalendarEventItem,
+    targetPrivacy?: 'private' | 'shared'
+  ) => Promise<void>;
 }
 
 type AgendaItem =
@@ -66,6 +73,8 @@ function getDayKey(d: Date): string {
 export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   tasks,
   calendarEvents,
+  linkedEventIds: externalLinkedEventIds,
+  primaryLinkTaskIds,
   settings,
   members,
   isSyncingCalendar,
@@ -79,8 +88,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 }) => {
   const [trackingEventId, setTrackingEventId] = useState<string | null>(null);
   const [claimingTaskId, setClaimingTaskId] = useState<string | null>(null);
+  const [pendingTrackEvent, setPendingTrackEvent] =
+    useState<CalendarEventItem | null>(null);
+
+  const isPrimaryMode = settings.calendarMode === 'primary';
 
   const linkedEventIds = useMemo(() => {
+    if (externalLinkedEventIds) return externalLinkedEventIds;
     const set = new Set<string>();
     tasks.forEach((t) => {
       if (t.calendarEventId) {
@@ -88,7 +102,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       }
     });
     return set;
-  }, [tasks]);
+  }, [tasks, externalLinkedEventIds]);
 
   const dayGroups = useMemo<DayGroup[]>(() => {
     const datedActiveTasks = tasks.filter((t) => !t.isCompleted && t.dueDate);
@@ -184,13 +198,25 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     return Array.from(groupsMap.values());
   }, [tasks, calendarEvents, linkedEventIds]);
 
-  const handleTrackClick = async (ev: CalendarEventItem) => {
+  const executeTrackEvent = async (
+    ev: CalendarEventItem,
+    targetPrivacy: 'private' | 'shared'
+  ) => {
+    setPendingTrackEvent(null);
     setTrackingEventId(ev.id);
     try {
-      await onTrackCalendarEvent(ev);
+      await onTrackCalendarEvent(ev, targetPrivacy);
     } finally {
       setTrackingEventId(null);
     }
+  };
+
+  const handleTrackClick = (ev: CalendarEventItem) => {
+    if (isPrimaryMode) {
+      setPendingTrackEvent(ev);
+      return;
+    }
+    void executeTrackEvent(ev, 'shared');
   };
 
   return (
@@ -199,15 +225,30 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-display font-semibold text-[var(--text-primary)] leading-tight">
-            Shared Household Schedule
+            {isPrimaryMode
+              ? 'Your Schedule & Clay St Tasks'
+              : 'Shared Household Schedule'}
           </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5 tabular-nums truncate">
-            Calendar:{' '}
-            <span className="font-semibold text-[var(--text-primary)]">
-              {settings.sharedCalendarName ||
-                settings.sharedCalendarId ||
-                'primary'}
-            </span>
+            {isPrimaryMode ? (
+              <>
+                Calendar:{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Your Primary Google Calendar
+                </span>
+                {' · '}
+                <span>Partner&apos;s personal events stay private</span>
+              </>
+            ) : (
+              <>
+                Calendar:{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {settings.sharedCalendarName ||
+                    settings.sharedCalendarId ||
+                    'primary'}
+                </span>
+              </>
+            )}
             {lastCalendarSyncAt && (
               <>
                 {' '}
@@ -247,8 +288,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             Nothing scheduled on the horizon
           </h3>
           <p className="text-[15px] text-[var(--text-secondary)] mt-1.5 leading-snug">
-            Dated household tasks and shared Google Calendar events will appear
-            here in a chronological day-by-day agenda.
+            {isPrimaryMode
+              ? 'Dated Clay St tasks, your private tasks, and events from your Primary Google Calendar will appear here in a chronological day-by-day agenda.'
+              : 'Dated household tasks and shared Google Calendar events will appear here in a chronological day-by-day agenda.'}
           </p>
         </div>
       ) : (
@@ -375,15 +417,27 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                   <span>{assigneeLabel}</span>
                                 </>
                               )}
-                              {task.calendarEventId && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>
-                                    {task.isPrivate
-                                      ? 'Linked to Primary Calendar'
-                                      : 'Linked to Calendar'}
-                                  </span>
-                                </>
+                              {task.isPrivate ? (
+                                task.calendarEventId && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>Linked to Primary Calendar</span>
+                                  </>
+                                )
+                              ) : isPrimaryMode ? (
+                                primaryLinkTaskIds?.has(task.id) ? (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>On Your Primary Calendar</span>
+                                  </>
+                                ) : null
+                              ) : (
+                                task.calendarEventId && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>Linked to Calendar</span>
+                                  </>
+                                )
                               )}
                             </div>
                           </div>
@@ -423,8 +477,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                         )}
 
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--text-muted)]">
-                          <span className="font-semibold text-[var(--accent-sage)]">
-                            Shared Calendar Event (Unlinked)
+                          <span className="font-semibold text-[var(--accent-sage)] inline-flex items-center gap-1">
+                            {isPrimaryMode && <Lock className="w-3.5 h-3.5" />}
+                            {isPrimaryMode
+                              ? 'Primary Calendar Event (Only You)'
+                              : 'Shared Calendar Event (Unlinked)'}
                           </span>
                           {ev.htmlLink && (
                             <>
@@ -446,7 +503,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                       <button
                         type="button"
                         disabled={trackingEventId === ev.id}
-                        onClick={() => void handleTrackClick(ev)}
+                        onClick={() => handleTrackClick(ev)}
                         className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                       >
                         <PlusCircle className="w-4 h-4 text-[var(--accent-terracotta)]" />
@@ -460,6 +517,84 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </div>
             </section>
           ))}
+        </div>
+      )}
+
+      {/* Primary Calendar Mode: Choose Private vs Shared Task when tracking a personal event */}
+      {pendingTrackEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPendingTrackEvent(null)}
+        >
+          <div
+            className="max-w-md w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-lg font-display font-semibold text-[var(--text-primary)] leading-snug">
+                  Track &ldquo;{pendingTrackEvent.summary}&rdquo;
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
+                  This event comes from your personal Primary Google Calendar.
+                  Choose whether to keep it private or share it with your
+                  household.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingTrackEvent(null)}
+                aria-label="Close modal"
+                className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => void executeTrackEvent(pendingTrackEvent, 'private')}
+                className="w-full text-left rounded-xl bg-[var(--accent-sage)]/10 border border-[var(--accent-sage)]/50 hover:border-[var(--accent-sage)] p-3.5 transition-colors cursor-pointer space-y-1"
+              >
+                <div className="flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
+                  <Lock className="w-4 h-4 text-[var(--accent-sage)] shrink-0" />
+                  <span>Track as Private Task (Recommended)</span>
+                </div>
+                <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                  Visible only to you in Clay St. Stays linked to this event on
+                  your Primary Google Calendar.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void executeTrackEvent(pendingTrackEvent, 'shared')}
+                className="w-full text-left rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] p-3.5 transition-colors cursor-pointer space-y-1"
+              >
+                <div className="flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
+                  <Users className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
+                  <span>Track as Shared Household Task</span>
+                </div>
+                <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                  Visible to everyone in {settings.householdName} and syncs to
+                  their Primary Google Calendars on their next sync.
+                </p>
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingTrackEvent(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

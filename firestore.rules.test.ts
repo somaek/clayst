@@ -148,4 +148,32 @@ export const dirtyDozenTests: SecurityTestCase[] = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '15. Household admin reading partner primaryCalendarCache or primaryCalendarLinks is denied',
+    auth: { uid: 'u1', email: 'ryansyates@gmail.com', email_verified: true },
+    path: 'userProfiles/u2/primaryCalendarCache/ev_personal_1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '16. Primary calendar cache/link create with spoofed ownerUid is denied',
+    auth: { uid: 'u1', email: 'ryansyates@gmail.com', email_verified: true },
+    path: 'userProfiles/u1/primaryCalendarLinks/task_1',
+    operation: 'create',
+    payload: {
+      taskId: 'task_1',
+      householdId: 'h1',
+      ownerUid: 'u2',
+      googleEventId: 'google_ev_1',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '17. Standard member mutating household calendarMode is denied',
+    auth: { uid: 'u2', email: 'member@gmail.com', email_verified: true },
+    path: 'households/h1',
+    operation: 'update',
+    payload: { calendarMode: 'primary' },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

@@ -36,6 +36,7 @@ import {
   DriveBackupFile,
   DriveFolderEntry,
   Household,
+  HouseholdCalendarMode,
   HouseholdInvite,
   HouseholdMember,
   HouseholdRole,
@@ -61,6 +62,7 @@ import { PWAInstallState } from '../hooks/usePWAInstall';
 
 export interface HouseholdConfigUpdate {
   name: string;
+  calendarMode: HouseholdCalendarMode;
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -157,6 +159,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // Editable household configuration fields (Admin)
   const [householdName, setHouseholdName] = useState(household.name);
+  const [calendarMode, setCalendarMode] = useState<HouseholdCalendarMode>(
+    household.calendarMode || 'shared'
+  );
   const [sharedCalendarId, setSharedCalendarId] = useState(
     household.sharedCalendarId
   );
@@ -258,6 +263,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   useEffect(() => {
     setHouseholdName(household.name);
+    setCalendarMode(household.calendarMode || 'shared');
     setSharedCalendarId(household.sharedCalendarId);
     setSharedCalendarName(
       household.sharedCalendarName || household.sharedCalendarId
@@ -318,6 +324,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             .trim()
             .slice(0, VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH) ||
           'Clay St Home',
+        calendarMode,
         sharedCalendarId: sharedCalendarId.trim() || 'primary',
         sharedCalendarName:
           sharedCalendarName.trim() || sharedCalendarId.trim() || 'Primary Calendar',
@@ -874,8 +881,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
             <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
               {pendingInvites.map((inv) => {
+                const isHouseholdPrimaryMode =
+                  (household.calendarMode || 'shared') === 'primary';
                 const needsShare =
-                  !inv.calendarShared ||
+                  (!isHouseholdPrimaryMode && !inv.calendarShared) ||
                   (Boolean(household.sharedDriveFolderId) && !inv.driveShared);
                 return (
                   <div
@@ -894,12 +903,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         ·{' '}
                         <span
                           className={
-                            inv.calendarShared
+                            isHouseholdPrimaryMode || inv.calendarShared
                               ? 'text-[var(--accent-sage)] font-semibold'
                               : 'text-[var(--accent-ochre)] font-semibold'
                           }
                         >
-                          {inv.calendarShared
+                          {isHouseholdPrimaryMode
+                            ? 'Uses own Primary Calendar'
+                            : inv.calendarShared
                             ? 'Calendar shared'
                             : 'Calendar needs share'}
                         </span>
@@ -936,7 +947,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                               retryingShareId === inv.id ? 'animate-spin' : ''
                             }`}
                           />
-                          Share Cal/Drive
+                          {isHouseholdPrimaryMode
+                            ? 'Share Drive'
+                            : 'Share Cal/Drive'}
                         </button>
                       )}
                       <button
@@ -964,7 +977,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div className="text-[var(--text-secondary)]">
               Calendar:{' '}
               <span className="font-bold text-[var(--text-primary)]">
-                {lastShareOutcome.calendarShared
+                {(household.calendarMode || 'shared') === 'primary'
+                  ? "Uses each member's Primary Calendar"
+                  : lastShareOutcome.calendarShared
                   ? 'Shared automatically'
                   : lastShareOutcome.calendarNote || 'Manual share needed'}
               </span>
@@ -1089,7 +1104,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </div>
 
-      {/* 4. Shared Calendar & Drive Folder Configuration */}
+      {/* 4. Calendar Mode & Drive Folder Configuration */}
       <form
         onSubmit={handleSaveHouseholdConfig}
         className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-4"
@@ -1097,11 +1112,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
-              Shared Calendar &amp; Google Drive Folder
+              Calendar Mode &amp; Google Drive Folder
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug">
               {isAdmin
-                ? 'Choose existing Google resources or create new ones for your household.'
+                ? 'Choose between a shared household Calendar or individual Primary Calendars, and manage your shared Drive folder.'
                 : 'Managed by your household Admins. You can open the linked resources directly.'}
             </p>
           </div>
@@ -1129,80 +1144,139 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               />
             </div>
 
-            {/* Shared Calendar Picker + Manual ID + Create Calendar Button */}
-            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5">
+            {/* Calendar Mode Selector (Shared Calendar vs Primary Calendars) */}
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
                   <span className="text-sm font-bold text-[var(--text-primary)]">
-                    Shared Google Calendar
+                    Household Calendar Mode
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewCalendarName(`${householdName.trim() || 'Clay St'} Calendar`);
-                    setShowCreateCalendarModal(true);
-                  }}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <CalendarPlus className="w-4 h-4 text-[var(--accent-terracotta)]" />
-                  Create Calendar
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
-                    Choose from your Google Calendars
-                  </label>
-                  <select
-                    value={
-                      calendars.some((c) => c.id === sharedCalendarId)
-                        ? sharedCalendarId
-                        : ''
-                    }
-                    onChange={(e) => {
-                      const found = calendars.find(
-                        (c) => c.id === e.target.value
-                      );
-                      if (found) {
-                        setSharedCalendarId(found.id);
-                        setSharedCalendarName(found.summary);
-                      }
-                    }}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
+                <div className="inline-flex p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => setCalendarMode('shared')}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      calendarMode === 'shared'
+                        ? 'bg-[var(--accent-terracotta)] text-white dark:text-[#181412] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
-                    <option value="">
-                      {calendars.length > 0
-                        ? '— Select a calendar —'
-                        : 'Connect Workspace to browse calendars'}
-                    </option>
-                    {calendars.map((cal) => (
-                      <option key={cal.id} value={cal.id}>
-                        {cal.summary} {cal.primary ? '(Primary)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
-                    Manual Shared Calendar ID
-                  </label>
-                  <input
-                    type="text"
-                    value={sharedCalendarId}
-                    onChange={(e) => {
-                      setSharedCalendarId(e.target.value);
-                      setSharedCalendarName(e.target.value);
-                    }}
-                    placeholder="primary or ...@group.calendar.google.com"
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
-                  />
+                    Shared Calendar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalendarMode('primary')}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      calendarMode === 'primary'
+                        ? 'bg-[var(--accent-terracotta)] text-white dark:text-[#181412] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Primary Calendars
+                  </button>
                 </div>
               </div>
+
+              <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                {calendarMode === 'primary'
+                  ? "Dated shared tasks (plus each member's private tasks) sync directly to each member's own Primary Google Calendar when they use Clay St. In Schedule, you see all Clay St tasks and your own personal primary calendar events—partners never see each other's personal primary calendar."
+                  : 'All dated shared tasks sync to one shared Google Calendar visible to everyone in your household (private tasks still sync to your personal Primary Calendar).'}
+              </p>
+
+              {calendarMode !== (household.calendarMode || 'shared') && (
+                <div className="rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-3 text-sm text-[var(--text-primary)] leading-snug">
+                  <span className="font-bold text-[var(--accent-ochre)]">
+                    Non-destructive switch:
+                  </span>{' '}
+                  Previously synced Google Calendar events will be kept as-is.
+                  New task changes and syncs will follow{' '}
+                  <span className="font-bold">
+                    {calendarMode === 'primary'
+                      ? 'Primary Calendars'
+                      : 'Shared Calendar'}
+                  </span>{' '}
+                  mode once saved.
+                </div>
+              )}
+
+              {calendarMode === 'shared' && (
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-[var(--text-secondary)]">
+                      Shared Google Calendar
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCalendarName(
+                          `${householdName.trim() || 'Clay St'} Calendar`
+                        );
+                        setShowCreateCalendarModal(true);
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <CalendarPlus className="w-4 h-4 text-[var(--accent-terracotta)]" />
+                      Create Calendar
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                        Choose from your Google Calendars
+                      </label>
+                      <select
+                        value={
+                          calendars.some((c) => c.id === sharedCalendarId)
+                            ? sharedCalendarId
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const found = calendars.find(
+                            (c) => c.id === e.target.value
+                          );
+                          if (found) {
+                            setSharedCalendarId(found.id);
+                            setSharedCalendarName(found.summary);
+                          }
+                        }}
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
+                      >
+                        <option value="">
+                          {calendars.length > 0
+                            ? '— Select a calendar —'
+                            : 'Connect Workspace to browse calendars'}
+                        </option>
+                        {calendars.map((cal) => (
+                          <option key={cal.id} value={cal.id}>
+                            {cal.summary} {cal.primary ? '(Primary)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                        Manual Shared Calendar ID
+                      </label>
+                      <input
+                        type="text"
+                        value={sharedCalendarId}
+                        onChange={(e) => {
+                          setSharedCalendarId(e.target.value);
+                          setSharedCalendarName(e.target.value);
+                        }}
+                        placeholder="primary or ...@group.calendar.google.com"
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Shared Drive Folder Picker + Manual ID + Create Folder Button */}
@@ -1298,10 +1372,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-1">
               <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
-                Shared Calendar
+                {(household.calendarMode || 'shared') === 'primary'
+                  ? 'Calendar Mode'
+                  : 'Shared Calendar'}
               </div>
               <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                {household.sharedCalendarName || household.sharedCalendarId}
+                {(household.calendarMode || 'shared') === 'primary'
+                  ? 'Each Member’s Primary Calendar'
+                  : household.sharedCalendarName || household.sharedCalendarId}
               </div>
               <a
                 href="https://calendar.google.com"
@@ -1377,6 +1455,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   setAutoDailyBackup(nextVal);
                   void onSaveHouseholdConfig({
                     name: householdName.trim() || household.name,
+                    calendarMode,
                     sharedCalendarId: sharedCalendarId.trim() || 'primary',
                     sharedCalendarName:
                       sharedCalendarName.trim() ||
@@ -1844,8 +1923,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               {localPayload.household && (
                 <div className="text-[var(--text-secondary)]">
                   Calendar:{' '}
-                  {localPayload.household.sharedCalendarName ||
-                    localPayload.household.sharedCalendarId}{' '}
+                  {localPayload.household.calendarMode === 'primary'
+                    ? 'Primary Calendars Mode'
+                    : localPayload.household.sharedCalendarName ||
+                      localPayload.household.sharedCalendarId}{' '}
                   · Members: {localPayload.household.members.length}
                 </div>
               )}
@@ -1921,31 +2002,63 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       <ConfirmDialog
         isOpen={showInviteConfirm}
-        title={`Invite ${inviteName.trim() || inviteEmail.trim()} & Share Google Resources?`}
-        description={`Clay St will invite ${inviteEmail
-          .trim()
-          .toLowerCase()} as ${
-          inviteRole === 'admin' ? 'an Admin' : 'a Member'
-        } and share your Google Calendar (${
-          household.sharedCalendarName || household.sharedCalendarId
-        })${
-          household.sharedDriveFolderId
-            ? ` and Google Drive folder (${
-                household.sharedDriveFolderName || household.sharedDriveFolderId
-              })`
-            : ''
-        } with them.`}
-        confirmLabel="Invite & Share"
+        title={`Invite ${inviteName.trim() || inviteEmail.trim()}${
+          (household.calendarMode || 'shared') === 'primary' &&
+          !household.sharedDriveFolderId
+            ? '?'
+            : ' & Share Google Resources?'
+        }`}
+        description={
+          (household.calendarMode || 'shared') === 'primary'
+            ? `Clay St will invite ${inviteEmail
+                .trim()
+                .toLowerCase()} as ${
+                inviteRole === 'admin' ? 'an Admin' : 'a Member'
+              }${
+                household.sharedDriveFolderId
+                  ? ` and share your Google Drive folder (${
+                      household.sharedDriveFolderName ||
+                      household.sharedDriveFolderId
+                    })`
+                  : ''
+              }. They will sync household tasks to their own Primary Google Calendar.`
+            : `Clay St will invite ${inviteEmail
+                .trim()
+                .toLowerCase()} as ${
+                inviteRole === 'admin' ? 'an Admin' : 'a Member'
+              } and share your Google Calendar (${
+                household.sharedCalendarName || household.sharedCalendarId
+              })${
+                household.sharedDriveFolderId
+                  ? ` and Google Drive folder (${
+                      household.sharedDriveFolderName ||
+                      household.sharedDriveFolderId
+                    })`
+                  : ''
+              } with them.`
+        }
+        confirmLabel={
+          (household.calendarMode || 'shared') === 'primary' &&
+          !household.sharedDriveFolderId
+            ? 'Send Invite'
+            : 'Invite & Share'
+        }
         onCancel={() => setShowInviteConfirm(false)}
         onConfirm={() => void handleConfirmInvite()}
       />
 
       <ConfirmDialog
         isOpen={Boolean(pendingRetryShareInvite)}
-        title="Share Google Calendar & Drive Folder?"
+        title={
+          (household.calendarMode || 'shared') === 'primary'
+            ? 'Share Google Drive Folder?'
+            : 'Share Google Calendar & Drive Folder?'
+        }
         description={
           pendingRetryShareInvite
-            ? `Grant ${pendingRetryShareInvite.inviteeEmail} Google Calendar and Drive folder access for ${household.name}?`
+            ? (household.calendarMode || 'shared') === 'primary'
+              ? `Grant ${pendingRetryShareInvite.inviteeEmail} Google Drive folder access for ${household.name}?`
+              : `Grant ${pendingRetryShareInvite.inviteeEmail} Google Calendar and Drive folder access for ${household.name}?`
             : ''
         }
         confirmLabel="Share Now"

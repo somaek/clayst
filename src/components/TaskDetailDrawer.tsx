@@ -37,6 +37,7 @@ interface TaskDetailDrawerProps {
   members: HouseholdMember[];
   currentUserEmail: string;
   hasWorkspaceToken: boolean;
+  hasPrimaryLink?: boolean;
   onClose: () => void;
   onSaveTask: (
     taskData: Omit<HouseholdTask, 'createdAt' | 'updatedAt'>,
@@ -91,6 +92,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   members,
   currentUserEmail,
   hasWorkspaceToken,
+  hasPrimaryLink = false,
   onClose,
   onSaveTask,
   onDeleteTask,
@@ -152,7 +154,15 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       setDueDateStr(toDateInputString(task.dueDate));
       setDueTimeStr(toTimeInputString(task.dueDate));
       setIsAllDay(task.isAllDay);
-      setSyncToCalendar(isNew ? true : Boolean(task.calendarEventId));
+      const isPrimaryModeInit = settings.calendarMode === 'primary';
+      const currentlyLinkedInit = Boolean(
+        initialPrivate
+          ? task.calendarEventId
+          : isPrimaryModeInit
+          ? hasPrimaryLink
+          : task.calendarEventId
+      );
+      setSyncToCalendar(isNew ? true : currentlyLinkedInit);
       setDescription(task.description || '');
       setSubtasks(task.subtasks || []);
       setAttachments(task.attachments || []);
@@ -163,7 +173,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       setUrlHref('');
       setUrlError('');
     }
-  }, [task, isOpen, isNew, settings, members, currentUserEmail]);
+  }, [task, isOpen, isNew, settings, members, currentUserEmail, hasPrimaryLink]);
 
   useEffect(() => {
     if (isOpen && isNew) {
@@ -364,13 +374,22 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     }
   };
 
+  const isPrimaryMode = settings.calendarMode === 'primary';
+  const isCurrentlyLinked = Boolean(
+    task.isPrivate
+      ? task.calendarEventId
+      : isPrimaryMode
+      ? hasPrimaryLink
+      : task.calendarEventId
+  );
+
   const handlePrimarySaveClick = () => {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setFormError('Please enter a task title.');
       return;
     }
-    const willModifyExistingCalendarEvent = Boolean(task.calendarEventId);
+    const willModifyExistingCalendarEvent = isCurrentlyLinked;
 
     if (willModifyExistingCalendarEvent) {
       setShowCalendarMutationConfirm(true);
@@ -555,7 +574,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
-                  {isPrivate
+                  {isPrivate || isPrimaryMode
                     ? 'Schedule & Primary Google Calendar'
                     : 'Schedule & Shared Google Calendar'}
                 </span>
@@ -626,7 +645,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     className="w-4 h-4 accent-[var(--accent-sage)] rounded cursor-pointer"
                   />
                   <span>
-                    {isPrivate
+                    {isPrivate || isPrimaryMode
                       ? 'Sync with Primary Calendar'
                       : 'Sync with Shared Calendar'}
                   </span>
@@ -635,18 +654,35 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
               {syncToCalendar && dueDateStr && (
                 <p className="text-sm text-[var(--text-muted)] leading-snug">
-                  {task.calendarEventId && Boolean(task.isPrivate) !== isPrivate
-                    ? 'Will move calendar event to'
-                    : task.calendarEventId
-                    ? 'Linked to'
-                    : 'Will sync to'}{' '}
-                  <span className="font-semibold text-[var(--text-secondary)]">
-                    {isPrivate
-                      ? 'Primary Calendar (Personal)'
-                      : settings.sharedCalendarName ||
-                        settings.sharedCalendarId ||
-                        'Primary Calendar'}
-                  </span>
+                  {isPrimaryMode ? (
+                    <>
+                      {isCurrentlyLinked ? 'Linked to' : 'Will sync to'}{' '}
+                      <span className="font-semibold text-[var(--text-secondary)]">
+                        {isPrivate
+                          ? 'your Primary Calendar (Personal)'
+                          : 'your Primary Calendar'}
+                      </span>
+                      {!isPrivate
+                        ? ' · Other members sync on their next visit'
+                        : ''}
+                    </>
+                  ) : (
+                    <>
+                      {task.calendarEventId &&
+                      Boolean(task.isPrivate) !== isPrivate
+                        ? 'Will move calendar event to'
+                        : task.calendarEventId
+                        ? 'Linked to'
+                        : 'Will sync to'}{' '}
+                      <span className="font-semibold text-[var(--text-secondary)]">
+                        {isPrivate
+                          ? 'Primary Calendar (Personal)'
+                          : settings.sharedCalendarName ||
+                            settings.sharedCalendarId ||
+                            'Primary Calendar'}
+                      </span>
+                    </>
+                  )}
                   {!hasWorkspaceToken
                     ? ' · Google session will resume on save'
                     : ''}
@@ -929,9 +965,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     <span>Private Task</span>
                   </div>
                   <p className="text-sm text-[var(--text-secondary)] leading-snug">
-                    Hidden from other household members. Syncs to your Primary
-                    Google Calendar, saves uploads to personal Drive, and stays
-                    out of shared household backups.
+                    {isPrimaryMode
+                      ? 'Hidden from other household members. Stays on your Primary Google Calendar only, saves uploads to personal Drive, and stays out of shared household backups.'
+                      : 'Hidden from other household members. Syncs to your Primary Google Calendar, saves uploads to personal Drive, and stays out of shared household backups.'}
                   </p>
                   {!isNew &&
                     Boolean(task.isPrivate) !== isPrivate &&
@@ -988,9 +1024,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         isOpen={showDeleteConfirm}
         title={`Delete "${task.title || 'this task'}"?`}
         description={
-          task.calendarEventId
+          isCurrentlyLinked
             ? task.isPrivate
               ? 'This will permanently delete this private task from Clay St and remove its linked event from your Primary Google Calendar.'
+              : isPrimaryMode
+              ? 'This will permanently delete the task from Clay St and remove its linked event from your Primary Google Calendar. Other members will remove it from their Primary Calendars on their next sync.'
               : 'This will permanently delete the task from Clay St and remove its linked event from your shared Google Calendar.'
             : task.isPrivate
             ? 'This will permanently remove this task from your private tasks.'
@@ -1001,7 +1039,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         onCancel={() => setShowDeleteConfirm(false)}
         onConfirm={async () => {
           setShowDeleteConfirm(false);
-          await onDeleteTask(task, Boolean(task.calendarEventId));
+          await onDeleteTask(task, isCurrentlyLinked);
           onClose();
         }}
       />
@@ -1014,6 +1052,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           settings.sharedCalendarId ||
           'your shared Google Calendar';
         const isDistinctCal =
+          !isPrimaryMode &&
           (settings.sharedCalendarId || 'primary') !== 'primary';
         const willSync = Boolean(syncToCalendar && dueDateStr);
         const isMovingToPrimary =
@@ -1021,25 +1060,41 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         const isMovingToShared =
           wasPrivate && !isPrivate && willSync && isDistinctCal;
 
-        let confirmTitle = isPrivate
-          ? 'Update Primary Google Calendar Event?'
-          : 'Update Shared Google Calendar Event?';
-        let confirmDescription = isPrivate
-          ? `Saving changes to "${title}" will also update the linked event on your Primary Google Calendar.`
-          : `Saving changes to "${title}" will also update the linked event on ${sharedCalLabel}.`;
+        let confirmTitle =
+          isPrivate || isPrimaryMode
+            ? 'Update Primary Google Calendar Event?'
+            : 'Update Shared Google Calendar Event?';
+        let confirmDescription =
+          isPrivate || isPrimaryMode
+            ? `Saving changes to "${title}" will also update the linked event on your Primary Google Calendar.${
+                isPrimaryMode && !isPrivate
+                  ? ' Other household members will sync this change to their Primary Calendars when they use Clay St.'
+                  : ''
+              }`
+            : `Saving changes to "${title}" will also update the linked event on ${sharedCalLabel}.`;
 
-        if (isMovingToPrimary) {
+        if (isPrimaryMode && wasPrivate !== isPrivate && willSync) {
+          confirmTitle = isPrivate
+            ? 'Make Private & Update Primary Calendar?'
+            : 'Share Task & Update Primary Calendar?';
+          confirmDescription = isPrivate
+            ? `Making "${title}" private hides it from your household and keeps its linked event on your Primary Google Calendar.`
+            : `Sharing "${title}" makes it visible to your household and keeps its linked event on your Primary Google Calendar.`;
+        } else if (isMovingToPrimary) {
           confirmTitle = 'Move Event to Primary Google Calendar?';
           confirmDescription = `Making "${title}" private will move its linked event from ${sharedCalLabel} to your Primary Google Calendar so other household members can no longer see it.`;
         } else if (isMovingToShared) {
           confirmTitle = 'Move Event to Shared Google Calendar?';
           confirmDescription = `Making "${title}" shared will move its linked event from your Primary Google Calendar to ${sharedCalLabel}.`;
         } else if (!willSync) {
-          confirmTitle = wasPrivate
-            ? 'Remove Event from Primary Google Calendar?'
-            : 'Remove Event from Shared Google Calendar?';
+          confirmTitle =
+            wasPrivate || isPrimaryMode
+              ? 'Remove Event from Primary Google Calendar?'
+              : 'Remove Event from Shared Google Calendar?';
           confirmDescription = `You unchecked Calendar Sync or cleared the due date. Saving will remove the linked event for "${title}" from ${
-            wasPrivate ? 'your Primary Google Calendar' : sharedCalLabel
+            wasPrivate || isPrimaryMode
+              ? 'your Primary Google Calendar'
+              : sharedCalLabel
           }.`;
         }
 

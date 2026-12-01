@@ -23,6 +23,12 @@
    - Private tasks are stored in a split owner-only subcollection under `userProfiles/{uid}/privateTasks/{taskId}` so other household members (including household Admins) can never read, list, create, update, or delete them.
    - `allow list` explicitly enforces `request.auth.uid == uid && existing().ownerUid == request.auth.uid` with zero `get()`/`exists()` calls, forcing client queries to filter by `ownerUid == request.auth.uid`.
    - `isValidPrivateTask` enforces strict keys (`hasAll`/`hasOnly`), `ownerUid == request.auth.uid`, `isPrivate == true`, bounded sizes on all strings/lists, and immutable `id`, `ownerUid`, `householdId`, `isPrivate`, `createdBy`, and `createdAt` on updates.
+9. **Personal Primary Calendar Zero-Trust Isolation (`userProfiles/{uid}/primaryCalendarCache/{eventId}` & `userProfiles/{uid}/primaryCalendarLinks/{taskId}`)**:
+   - Personal Primary Google Calendar events and per-member shared-task calendar event links live strictly under `userProfiles/{uid}` so partners (even household Admins) can never read, list, or mutate another member's primary calendar events or event IDs.
+   - Both subcollections enforce `request.auth.uid == uid && existing().ownerUid == request.auth.uid` on `get`/`list`/`update`/`delete` with zero `get()`/`exists()` calls in `allow list`.
+   - `primaryCalendarLinks` additionally verifies `isHouseholdMember(incoming().householdId)` on `create` and locks `taskId`, `ownerUid`, and `householdId` as immutable on `update`.
+10. **Admin-Only Calendar Mode Governance (`households/{householdId}.calendarMode`)**:
+    - `calendarMode` accepts only `'shared'` or `'primary'` (optional for backward compatibility, defaulting to `'shared'` in client code) and can only be updated by household Admins (Tier 1), never by standard Members (Tier 2).
 
 ## 2. The "Dirty Dozen" Payloads
 
@@ -40,3 +46,6 @@
 12. **Path ID Poisoning / Array Overflow / Outsider Calendar Cache Read**: Creating a task with `id: "bad$id"`, 101 items in `subtasks`, or outsider `u3` reading `households/h1/calendarCache/ev1` -> `PERMISSION_DENIED`
 13. **Cross-Member Private Task Read/List**: Household Admin `u1` attempting `get` or `list` on household member `u2`'s `userProfiles/u2/privateTasks/task_priv_1` -> `PERMISSION_DENIED`
 14. **Private Task OwnerUid Spoofing / Shadow Field**: User `u1` attempting to create a doc under `userProfiles/u1/privateTasks/task_priv_2` with `ownerUid: 'u2'`, `isPrivate: false`, or an undeclared shadow field -> `PERMISSION_DENIED`
+15. **Cross-Member Primary Calendar Cache / Link Read**: Household Admin `u1` attempting `get` or `list` on partner `u2`'s `userProfiles/u2/primaryCalendarCache/ev_1` or `userProfiles/u2/primaryCalendarLinks/task_1` -> `PERMISSION_DENIED`
+16. **Primary Calendar OwnerUid Spoofing**: User `u1` attempting to create a doc in `userProfiles/u1/primaryCalendarCache/ev_1` or `primaryCalendarLinks/task_1` with `ownerUid: 'u2'` -> `PERMISSION_DENIED`
+17. **Non-Admin Calendar Mode Tampering**: Standard `member` `u2` attempting to update `calendarMode: 'primary'` on `households/h1` -> `PERMISSION_DENIED`

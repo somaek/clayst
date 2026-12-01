@@ -53,11 +53,14 @@ import {
   BackupPayload,
   CalendarEventItem,
   Household,
+  HouseholdCalendarMode,
   HouseholdInvite,
   HouseholdMember,
   HouseholdRole,
   HouseholdSettings,
   HouseholdTask,
+  PendingPrimarySyncSummary,
+  PrimaryCalendarLink,
   TaskAttachment,
   WorkspaceErrorInfo,
   WorkspaceShareOutcome,
@@ -161,6 +164,7 @@ function mapHouseholdDoc(id: string, data: any): Household {
     id: data.id || id,
     name: data.name || 'Clay St Home',
     createdByUid: data.createdByUid || '',
+    calendarMode: data.calendarMode === 'primary' ? 'primary' : 'shared',
     sharedCalendarId: data.sharedCalendarId || 'primary',
     sharedCalendarName:
       data.sharedCalendarName || data.sharedCalendarId || 'Primary Calendar',
@@ -284,11 +288,20 @@ function ClayStWorkspace() {
   const [isNewTaskDrawer, setIsNewTaskDrawer] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  // Google Calendar & Drive state (persisted in Firestore calendarCache for instant reload)
+  // Google Calendar & Drive state (persisted in Firestore calendarCache / user-private primaryCalendarCache)
   const [cachedCalendarDocs, setCachedCalendarDocs] = useState<
     CachedCalendarDoc[]
   >([]);
+  const [primaryCachedCalendarDocs, setPrimaryCachedCalendarDocs] = useState<
+    CachedCalendarDoc[]
+  >([]);
+  const [primaryCalendarLinks, setPrimaryCalendarLinks] = useState<
+    PrimaryCalendarLink[]
+  >([]);
   const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
+  const [isSyncingPrimaryPending, setIsSyncingPrimaryPending] = useState(false);
+  const [showPendingPrimarySyncConfirm, setShowPendingPrimarySyncConfirm] =
+    useState(false);
   const [lastCalendarSyncAt, setLastCalendarSyncAt] = useState<Date | null>(
     null
   );
@@ -310,6 +323,9 @@ function ClayStWorkspace() {
   );
   const currentMemberRole: HouseholdRole = currentMember?.role || 'member';
 
+  const activeCalendarMode: HouseholdCalendarMode =
+    household?.calendarMode === 'primary' ? 'primary' : 'shared';
+
   const householdSettings: HouseholdSettings = useMemo(() => {
     const memberNames: Record<string, string> = {};
     members.forEach((m) => {
@@ -322,6 +338,7 @@ function ClayStWorkspace() {
     return {
       householdId: household?.id || activeHouseholdId || '',
       householdName: household?.name || 'Clay St Home',
+      calendarMode: household?.calendarMode === 'primary' ? 'primary' : 'shared',
       sharedCalendarId: household?.sharedCalendarId || 'primary',
       sharedCalendarName:
         household?.sharedCalendarName ||
@@ -346,16 +363,122 @@ function ClayStWorkspace() {
 
   const activeCalendarId = household?.sharedCalendarId || 'primary';
 
-  const calendarEvents = useMemo(
+  const calendarEvents = useMemo(() => {
+    if (activeCalendarMode === 'primary') {
+      return primaryCachedCalendarDocs.map((docItem) => docItem.event);
+    }
+    return cachedCalendarDocs
+      .filter((docItem) => docItem.calendarId === activeCalendarId)
+      .map((docItem) => docItem.event);
+  }, [
+    activeCalendarMode,
+    primaryCachedCalendarDocs,
+    cachedCalendarDocs,
+    activeCalendarId,
+  ]);
+
+  const primaryLinksForHousehold = useMemo(
     () =>
-      cachedCalendarDocs
-        .filter((docItem) => docItem.calendarId === activeCalendarId)
-        .map((docItem) => docItem.event),
-    [cachedCalendarDocs, activeCalendarId]
+      activeHouseholdId
+        ? primaryCalendarLinks.filter((l) => l.householdId === activeHouseholdId)
+        : [],
+    [primaryCalendarLinks, activeHouseholdId]
   );
+
+  const primaryLinksByTaskId = useMemo(() => {
+    const map = new Map<string, PrimaryCalendarLink>();
+    for (const link of primaryLinksForHousehold) {
+      map.set(link.taskId, link);
+    }
+    return map;
+  }, [primaryLinksForHousehold]);
+
+  const primaryLinkTaskIds = useMemo(
+    () => new Set<string>(primaryLinksByTaskId.keys()),
+    [primaryLinksByTaskId]
+  );
+
+  const scheduleLinkedEventIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (activeCalendarMode === 'primary') {
+      for (const priv of privateTasks) {
+        if (priv.calendarEventId) ids.add(priv.calendarEventId);
+      }
+      for (const link of primaryLinksForHousehold) {
+        if (link.googleEventId) ids.add(link.googleEventId);
+      }
+    } else {
+      for (const t of tasks) {
+        if (t.calendarEventId) ids.add(t.calendarEventId);
+      }
+    }
+    return ids;
+  }, [activeCalendarMode, privateTasks, primaryLinksForHousehold, tasks]);
+
+  const pendingPrimarySync: PendingPrimarySyncSummary = useMemo(() => {
+    if (
+      activeCalendarMode !== 'primary' ||
+      !tasksLoaded ||
+      !activeHouseholdId
+    ) {
+      return { toCreate: [], toUpdate: [], toDelete: [], totalCount: 0 };
+    }
+
+    const toCreate: HouseholdTask[] = [];
+    const toUpdate: Array<{ task: HouseholdTask; link: PrimaryCalendarLink }> =
+      [];
+    const toDelete: PrimaryCalendarLink[] = [];
+    const tasksById = new Map<string, HouseholdTask>();
+
+    for (const t of tasks) {
+      tasksById.set(t.id, t);
+      if (t.isCompleted || !t.dueDate) continue;
+      const link = primaryLinksByTaskId.get(t.id);
+      if (!link) {
+        toCreate.push(t);
+      } else if (
+        t.updatedAt.getTime() >
+        link.lastSyncedTaskUpdatedAt.getTime() + 5000
+      ) {
+        toUpdate.push({ task: t, link });
+      }
+    }
+
+    for (const link of primaryLinksForHousehold) {
+      const matchingTask = tasksById.get(link.taskId);
+      if (!matchingTask || !matchingTask.dueDate) {
+        toDelete.push(link);
+      }
+    }
+
+    return {
+      toCreate,
+      toUpdate,
+      toDelete,
+      totalCount: toCreate.length + toUpdate.length + toDelete.length,
+    };
+  }, [
+    activeCalendarMode,
+    tasksLoaded,
+    activeHouseholdId,
+    tasks,
+    primaryLinksByTaskId,
+    primaryLinksForHousehold,
+  ]);
 
   const effectiveLastCalendarSyncAt = useMemo(() => {
     if (lastCalendarSyncAt) return lastCalendarSyncAt;
+    if (activeCalendarMode === 'primary') {
+      let newest: Date | null = null;
+      for (const item of primaryCachedCalendarDocs) {
+        if (item.syncedAt) {
+          if (!newest || item.syncedAt.getTime() > newest.getTime()) {
+            newest = item.syncedAt;
+          }
+        }
+      }
+      return newest;
+    }
     if (household?.lastCalendarSyncAt) return household.lastCalendarSyncAt;
     let newest: Date | null = null;
     for (const item of cachedCalendarDocs) {
@@ -368,6 +491,8 @@ function ClayStWorkspace() {
     return newest;
   }, [
     lastCalendarSyncAt,
+    activeCalendarMode,
+    primaryCachedCalendarDocs,
     household?.lastCalendarSyncAt,
     cachedCalendarDocs,
     activeCalendarId,
@@ -384,6 +509,10 @@ function ClayStWorkspace() {
   privateTasksRef.current = privateTasks;
   const cachedCalendarDocsRef = useRef<CachedCalendarDoc[]>([]);
   cachedCalendarDocsRef.current = cachedCalendarDocs;
+  const primaryCachedCalendarDocsRef = useRef<CachedCalendarDoc[]>([]);
+  primaryCachedCalendarDocsRef.current = primaryCachedCalendarDocs;
+  const primaryCalendarLinksRef = useRef<PrimaryCalendarLink[]>([]);
+  primaryCalendarLinksRef.current = primaryCalendarLinks;
   const settingsRef = useRef<HouseholdSettings>(householdSettings);
   settingsRef.current = householdSettings;
   const householdRef = useRef<Household | null>(household);
@@ -448,6 +577,8 @@ function ClayStWorkspace() {
         setTasks([]);
         setPrivateTasks([]);
         setCachedCalendarDocs([]);
+        setPrimaryCachedCalendarDocs([]);
+        setPrimaryCalendarLinks([]);
         setLastCalendarSyncAt(null);
         setHouseholdInvites([]);
         setPendingUserInvites([]);
@@ -565,6 +696,7 @@ function ClayStWorkspace() {
                   id: LEGACY_HOUSEHOLD_ID,
                   name: 'Clay St Home',
                   createdByUid: user.uid,
+                  calendarMode: 'shared',
                   sharedCalendarId: legacyData.sharedCalendarId || 'primary',
                   sharedCalendarName:
                     legacyData.sharedCalendarId || 'Primary Calendar',
@@ -657,6 +789,8 @@ function ClayStWorkspace() {
       setTasksLoaded(false);
       setPrivateTasks([]);
       setCachedCalendarDocs([]);
+      setPrimaryCachedCalendarDocs([]);
+      setPrimaryCalendarLinks([]);
       setLastCalendarSyncAt(null);
       setHouseholdInvites([]);
       return;
@@ -812,12 +946,87 @@ function ClayStWorkspace() {
       }
     );
 
+    const primaryCalendarCacheColPath = `userProfiles/${user.uid}/primaryCalendarCache`;
+    const primaryCalendarCacheQuery = query(
+      collection(db, 'userProfiles', user.uid, 'primaryCalendarCache'),
+      where('ownerUid', '==', user.uid)
+    );
+    const unsubPrimaryCalendarCache = onSnapshot(
+      primaryCalendarCacheQuery,
+      (snap) => {
+        const loaded: CachedCalendarDoc[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          const start = toDateOrNull(raw.start);
+          if (!start) continue;
+          loaded.push({
+            docId: d.id,
+            calendarId: raw.calendarId || 'primary',
+            syncedAt: toDateOrNull(raw.syncedAt),
+            event: {
+              id: raw.googleEventId || raw.id || d.id,
+              summary: raw.summary || '(Untitled Event)',
+              description: raw.description || '',
+              start,
+              end: toDateOrNull(raw.end),
+              isAllDay: Boolean(raw.isAllDay),
+              htmlLink: raw.htmlLink || undefined,
+              updated: toDateOrNull(raw.updated) || start,
+            },
+          });
+        }
+        setPrimaryCachedCalendarDocs(loaded);
+      },
+      (err) => {
+        handleFirestoreError(
+          err,
+          OperationType.LIST,
+          primaryCalendarCacheColPath
+        );
+      }
+    );
+
+    const primaryCalendarLinksColPath = `userProfiles/${user.uid}/primaryCalendarLinks`;
+    const primaryCalendarLinksQuery = query(
+      collection(db, 'userProfiles', user.uid, 'primaryCalendarLinks'),
+      where('ownerUid', '==', user.uid)
+    );
+    const unsubPrimaryCalendarLinks = onSnapshot(
+      primaryCalendarLinksQuery,
+      (snap) => {
+        const loaded: PrimaryCalendarLink[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          if (!raw.googleEventId) continue;
+          loaded.push({
+            taskId: raw.taskId || d.id,
+            householdId: raw.householdId || hid,
+            ownerUid: raw.ownerUid || user.uid,
+            googleEventId: raw.googleEventId,
+            lastSyncedTaskUpdatedAt:
+              toDateOrNull(raw.lastSyncedTaskUpdatedAt) || new Date(0),
+            updatedAt: toDateOrNull(raw.updatedAt) || new Date(),
+          });
+        }
+        setPrimaryCalendarLinks(loaded);
+      },
+      (err) => {
+        handleFirestoreError(
+          err,
+          OperationType.LIST,
+          primaryCalendarLinksColPath
+        );
+      }
+    );
+
     return () => {
       unsubHousehold();
       unsubMembers();
       unsubTasks();
       unsubPrivateTasks();
       unsubCalendarCache();
+      unsubPrimaryCalendarCache();
+      unsubPrimaryCalendarLinks();
     };
   }, [authReady, user, activeHouseholdId]);
 
@@ -951,6 +1160,9 @@ function ClayStWorkspace() {
     const inviteCode = generateInviteCode();
     const batch = writeBatch(db);
 
+    const onboardingCalendarMode: HouseholdCalendarMode =
+      payload.calendarMode === 'primary' ? 'primary' : 'shared';
+
     batch.set(doc(db, 'households', hid), {
       id: hid,
       name: payload.householdName.slice(
@@ -958,6 +1170,7 @@ function ClayStWorkspace() {
         VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH
       ),
       createdByUid: user.uid,
+      calendarMode: onboardingCalendarMode,
       sharedCalendarId: (payload.sharedCalendarId || 'primary').slice(
         0,
         VALIDATION_LIMITS.MAX_CONFIG_STRING
@@ -1030,7 +1243,7 @@ function ClayStWorkspace() {
         invitedByEmail: emailLower,
         invitedByName: myDisplayName,
         adminUids: [user.uid],
-        calendarShared: false,
+        calendarShared: onboardingCalendarMode === 'primary',
         driveShared: false,
         status: 'pending',
         acceptedByUid: null,
@@ -1041,8 +1254,12 @@ function ClayStWorkspace() {
     }
 
     // Acquire Workspace token BEFORE awaiting Firestore commit so browser preserves the click gesture
+    const needsWorkspaceShareToken =
+      createdInvites.length > 0 &&
+      (onboardingCalendarMode === 'shared' ||
+        Boolean(payload.sharedDriveFolderId));
     const token = await ensureWorkspaceToken({
-      interactive: createdInvites.length > 0,
+      interactive: needsWorkspaceShareToken,
       forceConsent: false,
     });
 
@@ -1061,7 +1278,8 @@ function ClayStWorkspace() {
             payload.sharedCalendarId,
             payload.sharedDriveFolderId,
             inv.email,
-            inv.role
+            inv.role,
+            onboardingCalendarMode
           );
           shareOutcomes.push(outcome);
           await updateDoc(doc(db, 'householdInvites', inv.id), {
@@ -1073,8 +1291,11 @@ function ClayStWorkspace() {
           captureWorkspaceError(err);
           shareOutcomes.push({
             email: inv.email,
-            calendarShared: false,
-            calendarNote: 'Reconnect Google Workspace to retry sharing.',
+            calendarShared: onboardingCalendarMode === 'primary',
+            calendarNote:
+              onboardingCalendarMode === 'primary'
+                ? 'Primary Calendars mode — each member syncs to their own Primary Calendar.'
+                : 'Reconnect Google Workspace to retry sharing.',
             calendarManualUrl:
               'https://calendar.google.com/calendar/u/0/r/settings',
             driveShared: false,
@@ -1089,12 +1310,17 @@ function ClayStWorkspace() {
       } else {
         shareOutcomes.push({
           email: inv.email,
-          calendarShared: false,
-          calendarNote: 'Google Workspace token not connected yet.',
+          calendarShared: onboardingCalendarMode === 'primary',
+          calendarNote:
+            onboardingCalendarMode === 'primary'
+              ? 'Primary Calendars mode — no shared calendar needed.'
+              : 'Google Workspace token not connected yet.',
           calendarManualUrl:
             'https://calendar.google.com/calendar/u/0/r/settings',
-          driveShared: false,
-          driveNote: 'Google Workspace token not connected yet.',
+          driveShared: !payload.sharedDriveFolderId,
+          driveNote: payload.sharedDriveFolderId
+            ? 'Google Workspace token not connected yet.'
+            : 'No shared Drive folder configured.',
           driveManualUrl: payload.sharedDriveFolderId
             ? `https://drive.google.com/drive/folders/${encodeURIComponent(
                 payload.sharedDriveFolderId
@@ -1230,9 +1456,14 @@ function ClayStWorkspace() {
     const invId = generateSafeId('inv');
     const invitePath = `householdInvites/${invId}`;
 
+    const currentMode: HouseholdCalendarMode =
+      currentHousehold.calendarMode === 'primary' ? 'primary' : 'shared';
+    const needsToken =
+      currentMode === 'shared' || Boolean(currentHousehold.sharedDriveFolderId);
+
     // Acquire Workspace token BEFORE awaiting Firestore write so browser preserves the click gesture
     const token = await ensureWorkspaceToken({
-      interactive: true,
+      interactive: needsToken,
       forceConsent: false,
     });
 
@@ -1257,7 +1488,7 @@ function ClayStWorkspace() {
           'Admin'
         ).slice(0, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LENGTH),
         adminUids,
-        calendarShared: false,
+        calendarShared: currentMode === 'primary',
         driveShared: false,
         status: 'pending',
         acceptedByUid: null,
@@ -1276,7 +1507,8 @@ function ClayStWorkspace() {
           currentHousehold.sharedCalendarId,
           currentHousehold.sharedDriveFolderId,
           cleanInviteeEmail,
-          draft.role
+          draft.role,
+          currentMode
         );
         await updateDoc(doc(db, 'householdInvites', invId), {
           calendarShared: outcome.calendarShared,
@@ -1287,8 +1519,11 @@ function ClayStWorkspace() {
         captureWorkspaceError(err);
         outcome = {
           email: cleanInviteeEmail,
-          calendarShared: false,
-          calendarNote: 'Reconnect Google Workspace to retry sharing.',
+          calendarShared: currentMode === 'primary',
+          calendarNote:
+            currentMode === 'primary'
+              ? 'Primary Calendars mode — each member syncs to their own Primary Calendar.'
+              : 'Reconnect Google Workspace to retry sharing.',
           calendarManualUrl:
             'https://calendar.google.com/calendar/u/0/r/settings',
           driveShared: false,
@@ -1303,12 +1538,17 @@ function ClayStWorkspace() {
     } else {
       outcome = {
         email: cleanInviteeEmail,
-        calendarShared: false,
-        calendarNote: 'Connect Google Workspace to auto-share Calendar.',
+        calendarShared: currentMode === 'primary',
+        calendarNote:
+          currentMode === 'primary'
+            ? 'Primary Calendars mode — no shared calendar needed.'
+            : 'Connect Google Workspace to auto-share Calendar.',
         calendarManualUrl:
           'https://calendar.google.com/calendar/u/0/r/settings',
-        driveShared: false,
-        driveNote: 'Connect Google Workspace to auto-share Drive folder.',
+        driveShared: !currentHousehold.sharedDriveFolderId,
+        driveNote: currentHousehold.sharedDriveFolderId
+          ? 'Connect Google Workspace to auto-share Drive folder.'
+          : 'No shared Drive folder configured.',
         driveManualUrl: currentHousehold.sharedDriveFolderId
           ? `https://drive.google.com/drive/folders/${encodeURIComponent(
               currentHousehold.sharedDriveFolderId
@@ -1337,12 +1577,16 @@ function ClayStWorkspace() {
       throw new Error('Please resume your Google session first.');
     }
 
+    const currentMode: HouseholdCalendarMode =
+      currentHousehold.calendarMode === 'primary' ? 'primary' : 'shared';
+
     const outcome = await shareHouseholdResourcesWithMember(
       token,
       currentHousehold.sharedCalendarId,
       currentHousehold.sharedDriveFolderId,
       invite.inviteeEmail,
-      invite.role
+      invite.role,
+      currentMode
     );
 
     await updateDoc(doc(db, 'householdInvites', invite.id), {
@@ -1352,10 +1596,14 @@ function ClayStWorkspace() {
     });
 
     showToast(
-      outcome.calendarShared &&
-        (!currentHousehold.sharedDriveFolderId || outcome.driveShared)
-        ? `Shared Calendar & Drive with ${invite.inviteeEmail}.`
-        : `Updated sharing status for ${invite.inviteeEmail}.`
+      currentMode === 'primary'
+        ? outcome.driveShared || !currentHousehold.sharedDriveFolderId
+          ? `Shared Drive folder with ${invite.inviteeEmail}.`
+          : `Updated sharing status for ${invite.inviteeEmail}.`
+        : outcome.calendarShared &&
+            (!currentHousehold.sharedDriveFolderId || outcome.driveShared)
+          ? `Shared Calendar & Drive with ${invite.inviteeEmail}.`
+          : `Updated sharing status for ${invite.inviteeEmail}.`
     );
     return outcome;
   };
@@ -1480,6 +1728,7 @@ function ClayStWorkspace() {
     try {
       await updateDoc(doc(db, 'households', hid), {
         name: updated.name.slice(0, VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH),
+        calendarMode: updated.calendarMode === 'primary' ? 'primary' : 'shared',
         sharedCalendarId: updated.sharedCalendarId.slice(
           0,
           VALIDATION_LIMITS.MAX_CONFIG_STRING
@@ -1505,7 +1754,237 @@ function ClayStWorkspace() {
     }
   };
 
-  // Calendar -> App Two-Way Sync (with syncToken, HTTP 410 full-window recovery, and Firestore calendarCache persistence)
+  // Owner-only Primary Calendar cache helpers (strictly isolated to userProfiles/{uid}/primaryCalendarCache)
+  const writePrimaryCalendarCacheDoc = useCallback(
+    async (
+      uid: string,
+      eventIdToCache: string,
+      summary: string,
+      description: string,
+      dueDateVal: Date,
+      isAllDay: boolean,
+      updatedDate: Date
+    ) => {
+      const cacheDocId = sanitizeCalendarCacheDocId(eventIdToCache);
+      const eventEndDate = isAllDay
+        ? new Date(
+            dueDateVal.getFullYear(),
+            dueDateVal.getMonth(),
+            dueDateVal.getDate() + 1,
+            17,
+            0,
+            0
+          )
+        : new Date(dueDateVal.getTime() + 60 * 60 * 1000);
+      try {
+        await setDoc(
+          doc(db, 'userProfiles', uid, 'primaryCalendarCache', cacheDocId),
+          {
+            id: cacheDocId,
+            ownerUid: uid,
+            googleEventId: eventIdToCache.slice(0, 256),
+            calendarId: 'primary',
+            summary: (summary || '(Untitled Event)').slice(
+              0,
+              VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
+            ),
+            description: (description || '').slice(
+              0,
+              VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+            ),
+            start: Timestamp.fromDate(dueDateVal),
+            end: Timestamp.fromDate(eventEndDate),
+            isAllDay: Boolean(isAllDay),
+            htmlLink: null,
+            updated: Timestamp.fromDate(updatedDate),
+            syncedAt: serverTimestamp(),
+          }
+        );
+      } catch {
+        // Non-blocking cache write; next Sync Now will reconcile
+      }
+    },
+    []
+  );
+
+  const deletePrimaryCalendarCacheDoc = useCallback(
+    async (uid: string, eventIdToRemove: string) => {
+      try {
+        await deleteDoc(
+          doc(
+            db,
+            'userProfiles',
+            uid,
+            'primaryCalendarCache',
+            sanitizeCalendarCacheDocId(eventIdToRemove)
+          )
+        );
+      } catch {
+        // Non-blocking cache cleanup
+      }
+    },
+    []
+  );
+
+  // Batch sync pending household shared-task changes onto the signed-in member's Primary Google Calendar (after explicit user confirmation)
+  const handleSyncPendingPrimaryTasks = useCallback(async () => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid || !user?.uid) return;
+    if (pendingPrimarySync.totalCount === 0) return;
+
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
+    if (!token) return;
+
+    setIsSyncingPrimaryPending(true);
+    setWorkspaceError(null);
+
+    const currentSettings = settingsRef.current;
+    const currentMembers = membersRef.current;
+    let added = 0;
+    let updated = 0;
+    let removed = 0;
+    let failed = 0;
+    let firstError: unknown = null;
+
+    try {
+      for (const task of pendingPrimarySync.toCreate) {
+        if (!task.dueDate) continue;
+        try {
+          const eventId = await createCalendarEvent(
+            token,
+            'primary',
+            task,
+            currentSettings,
+            currentMembers
+          );
+          if (eventId) {
+            await setDoc(
+              doc(db, 'userProfiles', user.uid, 'primaryCalendarLinks', task.id),
+              {
+                taskId: task.id,
+                householdId: hid,
+                ownerUid: user.uid,
+                googleEventId: eventId.slice(0, 256),
+                lastSyncedTaskUpdatedAt: Timestamp.fromDate(task.updatedAt),
+                updatedAt: serverTimestamp(),
+              }
+            );
+            await writePrimaryCalendarCacheDoc(
+              user.uid,
+              eventId,
+              task.title,
+              task.description || '',
+              task.dueDate,
+              task.isAllDay,
+              new Date()
+            );
+            added++;
+          }
+        } catch (err) {
+          failed++;
+          if (!firstError) firstError = err;
+        }
+      }
+
+      for (const { task, link } of pendingPrimarySync.toUpdate) {
+        if (!task.dueDate) continue;
+        try {
+          const eventId = await updateCalendarEvent(
+            token,
+            'primary',
+            link.googleEventId,
+            task,
+            currentSettings,
+            currentMembers
+          );
+          if (eventId) {
+            await setDoc(
+              doc(db, 'userProfiles', user.uid, 'primaryCalendarLinks', task.id),
+              {
+                taskId: task.id,
+                householdId: hid,
+                ownerUid: user.uid,
+                googleEventId: eventId.slice(0, 256),
+                lastSyncedTaskUpdatedAt: Timestamp.fromDate(task.updatedAt),
+                updatedAt: serverTimestamp(),
+              }
+            );
+            await writePrimaryCalendarCacheDoc(
+              user.uid,
+              eventId,
+              task.title,
+              task.description || '',
+              task.dueDate,
+              task.isAllDay,
+              new Date()
+            );
+            updated++;
+          }
+        } catch (err) {
+          failed++;
+          if (!firstError) firstError = err;
+        }
+      }
+
+      for (const link of pendingPrimarySync.toDelete) {
+        try {
+          await deleteCalendarEvent(token, 'primary', link.googleEventId);
+          await deleteDoc(
+            doc(
+              db,
+              'userProfiles',
+              user.uid,
+              'primaryCalendarLinks',
+              link.taskId
+            )
+          );
+          await deletePrimaryCalendarCacheDoc(user.uid, link.googleEventId);
+          removed++;
+        } catch (err) {
+          failed++;
+          if (!firstError) firstError = err;
+        }
+      }
+
+      if (firstError) {
+        captureWorkspaceError(firstError, () => handleSyncPendingPrimaryTasks());
+      }
+
+      const parts: string[] = [];
+      if (added > 0) parts.push(`${added} added`);
+      if (updated > 0) parts.push(`${updated} updated`);
+      if (removed > 0) parts.push(`${removed} removed`);
+
+      if (parts.length > 0 && failed === 0) {
+        showToast(`Primary Calendar synced (${parts.join(', ')}).`);
+      } else if (parts.length > 0 && failed > 0) {
+        showToast(
+          `Partially synced Primary Calendar (${parts.join(', ')}; ${failed} failed).`,
+          { durationMs: 5500 }
+        );
+      } else if (failed > 0) {
+        showToast(
+          'Could not sync changes to your Primary Calendar — see details above.',
+          { durationMs: 5500 }
+        );
+      }
+    } finally {
+      setIsSyncingPrimaryPending(false);
+    }
+  }, [
+    user?.uid,
+    pendingPrimarySync,
+    ensureWorkspaceToken,
+    writePrimaryCalendarCacheDoc,
+    deletePrimaryCalendarCacheDoc,
+    captureWorkspaceError,
+    showToast,
+  ]);
+
+  // Calendar -> App Two-Way Sync (Shared Calendar mode OR owner-isolated Primary Calendars mode)
   const performCalendarSync = useCallback(
     async (tokenOverride?: string) => {
       const hid = activeHouseholdIdRef.current;
@@ -1521,6 +2000,285 @@ function ClayStWorkspace() {
         return;
       }
 
+      const mode: HouseholdCalendarMode =
+        settingsRef.current.calendarMode === 'primary' ? 'primary' : 'shared';
+
+      if (mode === 'primary') {
+        if (!user?.uid) return;
+        const uid = user.uid;
+        const syncTokenStorageKey = `clay_st_primary_cal_sync_token_${uid}`;
+        const existingPrimaryDocs = primaryCachedCalendarDocsRef.current;
+        const storedSyncToken =
+          existingPrimaryDocs.length > 0
+            ? localStorage.getItem(syncTokenStorageKey)
+            : null;
+
+        setIsSyncingCalendar(true);
+        setWorkspaceError(null);
+
+        try {
+          const result = await syncCalendarEvents(
+            token,
+            'primary',
+            storedSyncToken
+          );
+
+          if (result.nextSyncToken) {
+            localStorage.setItem(syncTokenStorageKey, result.nextSyncToken);
+          }
+
+          // Persist synced personal Primary Calendar events strictly to userProfiles/{uid}/primaryCalendarCache
+          const isFullWindowSync =
+            !storedSyncToken || result.didFullWindowRecovery;
+          const seenDocIds = new Set<string>();
+          const batchOps: Array<
+            | { type: 'set'; docId: string; data: Record<string, any> }
+            | { type: 'delete'; docId: string }
+          > = [];
+
+          for (const ev of result.events) {
+            if (!ev.id) continue;
+            const docId = sanitizeCalendarCacheDocId(ev.id);
+            seenDocIds.add(docId);
+            batchOps.push({
+              type: 'set',
+              docId,
+              data: {
+                id: docId,
+                ownerUid: uid,
+                googleEventId: ev.id.slice(0, 256),
+                calendarId: 'primary',
+                summary: (ev.summary || '(Untitled Event)').slice(
+                  0,
+                  VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
+                ),
+                description: (ev.description || '').slice(
+                  0,
+                  VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                ),
+                start: Timestamp.fromDate(ev.start),
+                end: ev.end ? Timestamp.fromDate(ev.end) : null,
+                isAllDay: Boolean(ev.isAllDay),
+                htmlLink: ev.htmlLink
+                  ? ev.htmlLink.slice(0, VALIDATION_LIMITS.MAX_HTML_LINK_LENGTH)
+                  : null,
+                updated: Timestamp.fromDate(ev.updated),
+                syncedAt: serverTimestamp(),
+              },
+            });
+          }
+
+          for (const delId of result.deletedEventIds) {
+            if (!delId) continue;
+            const docId = sanitizeCalendarCacheDocId(delId);
+            if (!seenDocIds.has(docId)) {
+              batchOps.push({ type: 'delete', docId });
+            }
+          }
+
+          if (isFullWindowSync) {
+            for (const existingDoc of existingPrimaryDocs) {
+              if (!seenDocIds.has(existingDoc.docId)) {
+                batchOps.push({ type: 'delete', docId: existingDoc.docId });
+              }
+            }
+          }
+
+          const CHUNK_SIZE = 400;
+          for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
+            const chunk = batchOps.slice(i, i + CHUNK_SIZE);
+            const batch = writeBatch(db);
+            for (const op of chunk) {
+              const ref = doc(
+                db,
+                'userProfiles',
+                uid,
+                'primaryCalendarCache',
+                op.docId
+              );
+              if (op.type === 'set') {
+                batch.set(ref, op.data);
+              } else {
+                batch.delete(ref);
+              }
+            }
+            try {
+              await batch.commit();
+            } catch (cacheErr) {
+              handleFirestoreError(
+                cacheErr,
+                OperationType.WRITE,
+                `userProfiles/${uid}/primaryCalendarCache`
+              );
+            }
+          }
+
+          // Reconcile inbound Google Calendar edits for linked Private Tasks & linked Shared Tasks
+          const currentTasks = tasksRef.current;
+          const currentPrivateTasks = privateTasksRef.current;
+          const currentLinks = primaryCalendarLinksRef.current.filter(
+            (l) => l.householdId === hid
+          );
+          const currentSettings = settingsRef.current;
+          const currentMembers = membersRef.current;
+
+          for (const ev of result.events) {
+            // 1) Check linked Private Task
+            const linkedPriv = currentPrivateTasks.find(
+              (t) => t.calendarEventId === ev.id
+            );
+            if (
+              linkedPriv &&
+              ev.updated.getTime() > linkedPriv.updatedAt.getTime() + 5000
+            ) {
+              const parsedMeta = parseCalendarDescription(
+                ev.description,
+                currentSettings,
+                currentMembers
+              );
+              const privDocPath = `userProfiles/${uid}/privateTasks/${linkedPriv.id}`;
+              try {
+                await updateDoc(
+                  doc(db, 'userProfiles', uid, 'privateTasks', linkedPriv.id),
+                  {
+                    title: ev.summary.slice(
+                      0,
+                      VALIDATION_LIMITS.MAX_TITLE_LENGTH
+                    ),
+                    description: parsedMeta.cleanDescription.slice(
+                      0,
+                      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                    ),
+                    nextStep: (
+                      parsedMeta.nextStep ||
+                      linkedPriv.nextStep ||
+                      ''
+                    ).slice(0, VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH),
+                    dueDate: Timestamp.fromDate(ev.start),
+                    isAllDay: ev.isAllDay,
+                    updatedAt: Timestamp.fromDate(ev.updated),
+                  }
+                );
+              } catch (err) {
+                handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+              }
+              continue;
+            }
+
+            // 2) Check linked Shared Task via primaryCalendarLinks
+            const link = currentLinks.find((l) => l.googleEventId === ev.id);
+            if (!link) continue;
+            const linkedSharedTask = currentTasks.find(
+              (t) => t.id === link.taskId
+            );
+            if (!linkedSharedTask) continue;
+
+            if (
+              ev.updated.getTime() >
+              linkedSharedTask.updatedAt.getTime() + 5000
+            ) {
+              const parsedMeta = parseCalendarDescription(
+                ev.description,
+                currentSettings,
+                currentMembers
+              );
+              const taskDocPath = `households/${hid}/tasks/${linkedSharedTask.id}`;
+              try {
+                await updateDoc(
+                  doc(db, 'households', hid, 'tasks', linkedSharedTask.id),
+                  {
+                    title: ev.summary.slice(
+                      0,
+                      VALIDATION_LIMITS.MAX_TITLE_LENGTH
+                    ),
+                    description: parsedMeta.cleanDescription.slice(
+                      0,
+                      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                    ),
+                    nextStep: (
+                      parsedMeta.nextStep ||
+                      linkedSharedTask.nextStep ||
+                      ''
+                    ).slice(0, VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH),
+                    assignee: parsedMeta.assignee || linkedSharedTask.assignee,
+                    dueDate: Timestamp.fromDate(ev.start),
+                    isAllDay: ev.isAllDay,
+                    updatedAt: Timestamp.fromDate(ev.updated),
+                  }
+                );
+                await setDoc(
+                  doc(
+                    db,
+                    'userProfiles',
+                    uid,
+                    'primaryCalendarLinks',
+                    linkedSharedTask.id
+                  ),
+                  {
+                    taskId: linkedSharedTask.id,
+                    householdId: hid,
+                    ownerUid: uid,
+                    googleEventId: ev.id.slice(0, 256),
+                    lastSyncedTaskUpdatedAt: Timestamp.fromDate(ev.updated),
+                    updatedAt: serverTimestamp(),
+                  }
+                );
+              } catch (err) {
+                handleFirestoreError(err, OperationType.UPDATE, taskDocPath);
+              }
+            }
+          }
+
+          // Handle remotely deleted Primary Calendar events
+          for (const deletedId of result.deletedEventIds) {
+            const linkedPriv = currentPrivateTasks.find(
+              (t) => t.calendarEventId === deletedId
+            );
+            if (linkedPriv) {
+              const privDocPath = `userProfiles/${uid}/privateTasks/${linkedPriv.id}`;
+              try {
+                await updateDoc(
+                  doc(db, 'userProfiles', uid, 'privateTasks', linkedPriv.id),
+                  {
+                    calendarEventId: null,
+                    updatedAt: Timestamp.now(),
+                  }
+                );
+              } catch (err) {
+                handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+              }
+            }
+
+            const link = currentLinks.find(
+              (l) => l.googleEventId === deletedId
+            );
+            if (link) {
+              try {
+                await deleteDoc(
+                  doc(
+                    db,
+                    'userProfiles',
+                    uid,
+                    'primaryCalendarLinks',
+                    link.taskId
+                  )
+                );
+              } catch {
+                // Non-blocking link cleanup
+              }
+            }
+          }
+
+          setLastCalendarSyncAt(new Date());
+        } catch (err) {
+          captureWorkspaceError(err, () => performCalendarSync());
+        } finally {
+          setIsSyncingCalendar(false);
+        }
+        return;
+      }
+
+      // Shared Calendar Mode (existing shared calendarCache + targeted private tasks check)
       const calId = settingsRef.current.sharedCalendarId || 'primary';
       const syncTokenStorageKey = `clay_st_cal_sync_token_${hid}_${calId}`;
       const existingCacheDocsForCal = cachedCalendarDocsRef.current.filter(
@@ -1776,24 +2534,29 @@ function ClayStWorkspace() {
     [ensureWorkspaceToken, captureWorkspaceError, user?.uid]
   );
 
-  // Sync on launch once household, tasks, and access token are available
+  // Sync on launch (and on calendarMode switch) once household, tasks, and access token are available
   const didInitialCalendarSyncRef = useRef<string | null>(null);
   useEffect(() => {
+    const syncKey = activeHouseholdId
+      ? `${activeHouseholdId}:${activeCalendarMode}`
+      : null;
     if (
       authReady &&
       activeHouseholdId &&
+      syncKey &&
       householdLoaded &&
       tasksLoaded &&
       accessToken &&
       !holdOnboardingSummary &&
-      didInitialCalendarSyncRef.current !== activeHouseholdId
+      didInitialCalendarSyncRef.current !== syncKey
     ) {
-      didInitialCalendarSyncRef.current = activeHouseholdId;
+      didInitialCalendarSyncRef.current = syncKey;
       void performCalendarSync(accessToken);
     }
   }, [
     authReady,
     activeHouseholdId,
+    activeCalendarMode,
     householdLoaded,
     tasksLoaded,
     accessToken,
@@ -1899,7 +2662,7 @@ function ClayStWorkspace() {
     handleRunDriveBackup,
   ]);
 
-  // Create or Update Task (Shared or Private) + App -> Calendar Two-Way Sync & Cross-Calendar Move
+  // Create or Update Task (Shared or Private) + App -> Calendar Two-Way Sync (Shared & Primary modes)
   const handleSaveTask = async (
     taskData: Omit<HouseholdTask, 'createdAt' | 'updatedAt'>,
     syncWithCalendar: boolean
@@ -1914,16 +2677,25 @@ function ClayStWorkspace() {
     const wasPrivate = Boolean(existingPrivate);
     const isNowPrivate = Boolean(taskData.isPrivate);
     const privacyChanged = Boolean(existingTask && wasPrivate !== isNowPrivate);
+    const isPrimaryMode = householdSettings.calendarMode === 'primary';
 
     const ownerEmail =
       user.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL;
     const effectiveAssignee = isNowPrivate ? ownerEmail : taskData.assignee;
 
     const nowDate = new Date();
+    const userPrimaryLink = primaryLinksByTaskId.get(cleanId) || null;
+    const existingPrimaryEventId = wasPrivate
+      ? existingPrivate?.calendarEventId || taskData.calendarEventId || null
+      : userPrimaryLink?.googleEventId || null;
+
     const wantsCalendarSync = Boolean(syncWithCalendar && taskData.dueDate);
-    const wantsCalendarUnlink = Boolean(
-      taskData.calendarEventId && (!syncWithCalendar || !taskData.dueDate)
-    );
+    const wantsCalendarUnlink = isPrimaryMode
+      ? Boolean(existingPrimaryEventId && (!syncWithCalendar || !taskData.dueDate))
+      : Boolean(
+          taskData.calendarEventId && (!syncWithCalendar || !taskData.dueDate)
+        );
+
     const token =
       wantsCalendarSync || wantsCalendarUnlink
         ? await ensureWorkspaceToken({
@@ -1937,7 +2709,19 @@ function ClayStWorkspace() {
     const destCalId = isNowPrivate ? 'primary' : sharedCalId;
     const isDistinctCal = sourceCalId !== destCalId;
 
-    let nextCalendarEventId = taskData.calendarEventId;
+    let nextSharedCalendarEventId: string | null = isPrimaryMode
+      ? privacyChanged
+        ? null
+        : existingShared?.calendarEventId || null
+      : taskData.calendarEventId;
+    let nextPrivateCalendarEventId: string | null = isPrimaryMode
+      ? existingPrimaryEventId
+      : taskData.calendarEventId;
+    let nextPrimaryLinkAction:
+      | { type: 'none' }
+      | { type: 'set'; googleEventId: string }
+      | { type: 'delete' } = { type: 'none' };
+
     let calendarOutcome:
       | 'none'
       | 'synced'
@@ -2014,7 +2798,90 @@ function ClayStWorkspace() {
       }
     };
 
-    if (wantsCalendarSync || wantsCalendarUnlink) {
+    if (isPrimaryMode) {
+      // In Primary Calendars mode, both private and shared tasks sync onto the user's own 'primary' calendar.
+      // Shared tasks track the user's own event ID in userProfiles/{uid}/primaryCalendarLinks/{taskId}, NEVER on the shared task doc.
+      if (wantsCalendarSync || wantsCalendarUnlink) {
+        if (!token) {
+          calendarOutcome = 'skipped_no_token';
+        } else {
+          try {
+            if (wantsCalendarSync && taskData.dueDate) {
+              const syncedEventId = existingPrimaryEventId
+                ? await updateCalendarEvent(
+                    token,
+                    'primary',
+                    existingPrimaryEventId,
+                    fullTaskForCalendar,
+                    householdSettings,
+                    members
+                  )
+                : await createCalendarEvent(
+                    token,
+                    'primary',
+                    fullTaskForCalendar,
+                    householdSettings,
+                    members
+                  );
+              calendarOutcome = 'synced';
+
+              if (syncedEventId) {
+                await writePrimaryCalendarCacheDoc(
+                  user.uid,
+                  syncedEventId,
+                  taskData.title,
+                  taskData.description || '',
+                  taskData.dueDate,
+                  taskData.isAllDay,
+                  nowDate
+                );
+                if (isNowPrivate) {
+                  nextPrivateCalendarEventId = syncedEventId;
+                  if (userPrimaryLink) {
+                    nextPrimaryLinkAction = { type: 'delete' };
+                  }
+                } else {
+                  nextPrimaryLinkAction = {
+                    type: 'set',
+                    googleEventId: syncedEventId,
+                  };
+                }
+              }
+            } else if (wantsCalendarUnlink && existingPrimaryEventId) {
+              await deleteCalendarEvent(token, 'primary', existingPrimaryEventId);
+              await deletePrimaryCalendarCacheDoc(
+                user.uid,
+                existingPrimaryEventId
+              );
+              calendarOutcome = 'removed';
+              nextPrivateCalendarEventId = null;
+              if (userPrimaryLink) {
+                nextPrimaryLinkAction = { type: 'delete' };
+              }
+            }
+          } catch (calErr) {
+            calendarOutcome = 'failed';
+            captureWorkspaceError(calErr);
+          }
+        }
+      } else if (privacyChanged) {
+        if (!wasPrivate && isNowPrivate) {
+          nextPrivateCalendarEventId = userPrimaryLink?.googleEventId || null;
+          if (userPrimaryLink) {
+            nextPrimaryLinkAction = { type: 'delete' };
+          }
+        } else if (wasPrivate && !isNowPrivate) {
+          if (existingPrivate?.calendarEventId) {
+            nextPrimaryLinkAction = {
+              type: 'set',
+              googleEventId: existingPrivate.calendarEventId,
+            };
+          }
+          nextSharedCalendarEventId = null;
+        }
+      }
+    } else if (wantsCalendarSync || wantsCalendarUnlink) {
+      let nextCalendarEventId = taskData.calendarEventId;
       if (!token) {
         calendarOutcome = 'skipped_no_token';
       } else {
@@ -2090,6 +2957,8 @@ function ClayStWorkspace() {
           captureWorkspaceError(calErr);
         }
       }
+      nextSharedCalendarEventId = nextCalendarEventId;
+      nextPrivateCalendarEventId = nextCalendarEventId;
     }
 
     const nowTs = Timestamp.fromDate(nowDate);
@@ -2116,7 +2985,7 @@ function ClayStWorkspace() {
         0,
         VALIDATION_LIMITS.MAX_ATTACHMENTS
       ),
-      calendarEventId: nextCalendarEventId || null,
+      calendarEventId: nextSharedCalendarEventId || null,
       isCompleted: Boolean(taskData.isCompleted),
       createdBy: existingTask?.createdBy || ownerEmail,
       createdAt: createdTs,
@@ -2125,6 +2994,7 @@ function ClayStWorkspace() {
 
     const privateFirestorePayload = {
       ...sharedFirestorePayload,
+      calendarEventId: nextPrivateCalendarEventId || null,
       ownerUid: user.uid,
       householdId: hid,
       isPrivate: true,
@@ -2133,6 +3003,14 @@ function ClayStWorkspace() {
     const targetDocPath = isNowPrivate
       ? `userProfiles/${user.uid}/privateTasks/${cleanId}`
       : `households/${hid}/tasks/${cleanId}`;
+
+    const primaryLinkRef = doc(
+      db,
+      'userProfiles',
+      user.uid,
+      'primaryCalendarLinks',
+      cleanId
+    );
 
     try {
       if (privacyChanged) {
@@ -2151,6 +3029,18 @@ function ClayStWorkspace() {
         } else {
           batch.set(sharedRef, sharedFirestorePayload);
           batch.delete(privateRef);
+        }
+        if (nextPrimaryLinkAction.type === 'set') {
+          batch.set(primaryLinkRef, {
+            taskId: cleanId,
+            householdId: hid,
+            ownerUid: user.uid,
+            googleEventId: nextPrimaryLinkAction.googleEventId.slice(0, 256),
+            lastSyncedTaskUpdatedAt: nowTs,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (nextPrimaryLinkAction.type === 'delete') {
+          batch.delete(primaryLinkRef);
         }
         await batch.commit();
       } else if (isNowPrivate) {
@@ -2184,6 +3074,19 @@ function ClayStWorkspace() {
         } else {
           await setDoc(sharedRef, sharedFirestorePayload);
         }
+
+        if (nextPrimaryLinkAction.type === 'set') {
+          await setDoc(primaryLinkRef, {
+            taskId: cleanId,
+            householdId: hid,
+            ownerUid: user.uid,
+            googleEventId: nextPrimaryLinkAction.googleEventId.slice(0, 256),
+            lastSyncedTaskUpdatedAt: nowTs,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (nextPrimaryLinkAction.type === 'delete') {
+          await deleteDoc(primaryLinkRef);
+        }
       }
 
       if (calendarOutcome === 'moved_to_primary') {
@@ -2197,6 +3100,12 @@ function ClayStWorkspace() {
               ? 'Private task updated & synced to your Primary Calendar.'
               : 'Private task added & synced to your Primary Calendar.'
           );
+        } else if (isPrimaryMode) {
+          showToast(
+            existingTask
+              ? 'Task updated & synced to your Primary Calendar.'
+              : 'Task added & synced to your Primary Calendar.'
+          );
         } else {
           showToast(
             existingTask
@@ -2206,7 +3115,7 @@ function ClayStWorkspace() {
         }
       } else if (calendarOutcome === 'removed') {
         showToast(
-          wasPrivate
+          wasPrivate || isPrimaryMode
             ? 'Task updated & removed from your Primary Calendar.'
             : 'Task updated & removed from shared Google Calendar.'
         );
@@ -2334,7 +3243,12 @@ function ClayStWorkspace() {
         durationMs: 6000,
       });
 
-      if (task.calendarEventId) {
+      const hasLinkedCalendarEvent =
+        activeCalendarMode === 'primary'
+          ? primaryLinksByTaskId.has(task.id)
+          : Boolean(task.calendarEventId);
+
+      if (hasLinkedCalendarEvent) {
         setPendingCalendarClaimTask(updatedTask);
       }
     } catch (err) {
@@ -2346,7 +3260,16 @@ function ClayStWorkspace() {
   const handleConfirmCalendarClaimSync = async () => {
     const targetTask = pendingCalendarClaimTask;
     setPendingCalendarClaimTask(null);
-    if (!targetTask || !targetTask.calendarEventId || !targetTask.dueDate) return;
+    if (!targetTask || !targetTask.dueDate) return;
+
+    const isPrimaryMode = activeCalendarMode === 'primary';
+    const userLink = isPrimaryMode
+      ? primaryLinksByTaskId.get(targetTask.id) || null
+      : null;
+    const targetEventId = isPrimaryMode
+      ? userLink?.googleEventId || null
+      : targetTask.calendarEventId;
+    if (!targetEventId) return;
 
     const token = await ensureWorkspaceToken({
       interactive: true,
@@ -2355,15 +3278,48 @@ function ClayStWorkspace() {
     if (!token) return;
 
     try {
-      await updateCalendarEvent(
+      const updatedEventId = await updateCalendarEvent(
         token,
-        householdSettings.sharedCalendarId || 'primary',
-        targetTask.calendarEventId,
+        isPrimaryMode
+          ? 'primary'
+          : householdSettings.sharedCalendarId || 'primary',
+        targetEventId,
         targetTask,
         householdSettings,
         members
       );
-      showToast('Updated assignee on shared Google Calendar.');
+      if (isPrimaryMode && user?.uid && activeHouseholdIdRef.current) {
+        const finalEventId = updatedEventId || targetEventId;
+        await setDoc(
+          doc(
+            db,
+            'userProfiles',
+            user.uid,
+            'primaryCalendarLinks',
+            targetTask.id
+          ),
+          {
+            taskId: targetTask.id,
+            householdId: activeHouseholdIdRef.current,
+            ownerUid: user.uid,
+            googleEventId: finalEventId.slice(0, 256),
+            lastSyncedTaskUpdatedAt: Timestamp.fromDate(targetTask.updatedAt),
+            updatedAt: serverTimestamp(),
+          }
+        );
+        await writePrimaryCalendarCacheDoc(
+          user.uid,
+          finalEventId,
+          targetTask.title,
+          targetTask.description || '',
+          targetTask.dueDate,
+          targetTask.isAllDay,
+          new Date()
+        );
+        showToast('Updated assignee on your Primary Google Calendar.');
+      } else {
+        showToast('Updated assignee on shared Google Calendar.');
+      }
     } catch (err) {
       captureWorkspaceError(err, () => handleConfirmCalendarClaimSync());
     }
@@ -2376,19 +3332,33 @@ function ClayStWorkspace() {
   ) => {
     const hid = activeHouseholdIdRef.current;
     if (!hid) return;
+    const isPrimaryMode = householdSettings.calendarMode === 'primary';
+    const userLink =
+      !task.isPrivate && isPrimaryMode
+        ? primaryLinksByTaskId.get(task.id) || null
+        : null;
+    const targetEventId =
+      task.isPrivate || !isPrimaryMode
+        ? task.calendarEventId
+        : userLink?.googleEventId || null;
 
-    if (removeCalendarEvent && task.calendarEventId) {
+    if (removeCalendarEvent && targetEventId) {
       const token = await ensureWorkspaceToken({
         interactive: true,
         forceConsent: false,
       });
       if (token) {
-        const targetCalId = task.isPrivate
-          ? 'primary'
-          : householdSettings.sharedCalendarId || 'primary';
+        const targetCalId =
+          task.isPrivate || isPrimaryMode
+            ? 'primary'
+            : householdSettings.sharedCalendarId || 'primary';
         try {
-          await deleteCalendarEvent(token, targetCalId, task.calendarEventId);
-          if (!task.isPrivate) {
+          await deleteCalendarEvent(token, targetCalId, targetEventId);
+          if (task.isPrivate || isPrimaryMode) {
+            if (user?.uid) {
+              await deletePrimaryCalendarCacheDoc(user.uid, targetEventId);
+            }
+          } else {
             try {
               await deleteDoc(
                 doc(
@@ -2396,7 +3366,7 @@ function ClayStWorkspace() {
                   'households',
                   hid,
                   'calendarCache',
-                  sanitizeCalendarCacheDocId(task.calendarEventId)
+                  sanitizeCalendarCacheDocId(targetEventId)
                 )
               );
             } catch {
@@ -2425,14 +3395,26 @@ function ClayStWorkspace() {
     const taskDocPath = `households/${hid}/tasks/${task.id}`;
     try {
       await deleteDoc(doc(db, 'households', hid, 'tasks', task.id));
+      if (userLink && user?.uid) {
+        try {
+          await deleteDoc(
+            doc(db, 'userProfiles', user.uid, 'primaryCalendarLinks', task.id)
+          );
+        } catch {
+          // Non-blocking link cleanup
+        }
+      }
       showToast(`Deleted "${task.title}".`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, taskDocPath);
     }
   };
 
-  // One-click "Track" unlinked Google Calendar event into Firestore task
-  const handleTrackCalendarEvent = async (ev: CalendarEventItem) => {
+  // Track unlinked Google Calendar event into Firestore task (Private or Shared)
+  const handleTrackCalendarEvent = async (
+    ev: CalendarEventItem,
+    targetPrivacy: 'private' | 'shared' = 'shared'
+  ) => {
     const hid = activeHouseholdIdRef.current;
     if (!hid) return;
 
@@ -2447,8 +3429,55 @@ function ClayStWorkspace() {
       members
     );
     const nowTs = Timestamp.now();
-    const taskDocPath = `households/${hid}/tasks/${cleanId}`;
+    const ownerEmail =
+      user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL;
 
+    if (targetPrivacy === 'private') {
+      if (!user?.uid) return;
+      const privDocPath = `userProfiles/${user.uid}/privateTasks/${cleanId}`;
+      const privatePayload = {
+        id: cleanId,
+        ownerUid: user.uid,
+        householdId: hid,
+        isPrivate: true,
+        title: (ev.summary || 'Calendar Event').slice(
+          0,
+          VALIDATION_LIMITS.MAX_TITLE_LENGTH
+        ),
+        description: (parsed.cleanDescription || '').slice(
+          0,
+          VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+        ),
+        nextStep: (parsed.nextStep || '').slice(
+          0,
+          VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
+        ),
+        assignee: ownerEmail,
+        dueDate: Timestamp.fromDate(ev.start),
+        isAllDay: ev.isAllDay,
+        subtasks: [],
+        attachments: [],
+        calendarEventId: ev.id,
+        isCompleted: false,
+        createdBy: ownerEmail,
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
+
+      try {
+        await setDoc(
+          doc(db, 'userProfiles', user.uid, 'privateTasks', cleanId),
+          privatePayload
+        );
+        showToast(`Now tracking "${ev.summary}" as a Private task.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, privDocPath);
+      }
+      return;
+    }
+
+    const isPrimaryMode = householdSettings.calendarMode === 'primary';
+    const taskDocPath = `households/${hid}/tasks/${cleanId}`;
     const payload = {
       id: cleanId,
       title: (ev.summary || 'Calendar Event').slice(
@@ -2468,16 +3497,35 @@ function ClayStWorkspace() {
       isAllDay: ev.isAllDay,
       subtasks: [],
       attachments: [],
-      calendarEventId: ev.id,
+      // In Primary Calendars mode, never write personal primary event IDs into shared task documents
+      calendarEventId: isPrimaryMode ? null : ev.id,
       isCompleted: false,
-      createdBy: user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
+      createdBy: ownerEmail,
       createdAt: nowTs,
       updatedAt: nowTs,
     };
 
     try {
-      await setDoc(doc(db, 'households', hid, 'tasks', cleanId), payload);
-      showToast(`Now tracking "${ev.summary}" in Tasks.`);
+      if (isPrimaryMode && user?.uid) {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'households', hid, 'tasks', cleanId), payload);
+        batch.set(
+          doc(db, 'userProfiles', user.uid, 'primaryCalendarLinks', cleanId),
+          {
+            taskId: cleanId,
+            householdId: hid,
+            ownerUid: user.uid,
+            googleEventId: ev.id.slice(0, 256),
+            lastSyncedTaskUpdatedAt: nowTs,
+            updatedAt: serverTimestamp(),
+          }
+        );
+        await batch.commit();
+        showToast(`Now tracking "${ev.summary}" as a Shared task.`);
+      } else {
+        await setDoc(doc(db, 'households', hid, 'tasks', cleanId), payload);
+        showToast(`Now tracking "${ev.summary}" in Tasks.`);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, taskDocPath);
     }
@@ -2555,6 +3603,10 @@ function ClayStWorkspace() {
     ) {
       await handleSaveHouseholdConfig({
         name: payload.household.name || currentHousehold.name,
+        calendarMode:
+          payload.household.calendarMode ||
+          currentHousehold.calendarMode ||
+          'shared',
         sharedCalendarId:
           payload.household.sharedCalendarId ||
           currentHousehold.sharedCalendarId,
@@ -3096,7 +4148,9 @@ function ClayStWorkspace() {
               {activeTab === 'tasks'
                 ? 'Household Tasks'
                 : activeTab === 'schedule'
-                ? 'Shared Schedule'
+                ? activeCalendarMode === 'primary'
+                  ? 'Your Schedule'
+                  : 'Shared Schedule'
                 : 'Household Settings'}
             </span>
           </div>
@@ -3166,6 +4220,57 @@ function ClayStWorkspace() {
             onDismiss={() => setWorkspaceError(null)}
           />
 
+          {/* Compact Inline Primary Calendar Sync Bar when household shared tasks differ from user's Primary Calendar */}
+          {(activeTab === 'tasks' || activeTab === 'schedule') &&
+            activeCalendarMode === 'primary' &&
+            pendingPrimarySync.totalCount > 0 && (
+              <div className="mb-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--accent-terracotta)]/35 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div className="min-w-0 flex items-start sm:items-center gap-2.5">
+                  <Calendar className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0 mt-0.5 sm:mt-0" />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
+                      <span className="tabular-nums">
+                        {pendingPrimarySync.totalCount}
+                      </span>{' '}
+                      household{' '}
+                      {pendingPrimarySync.totalCount === 1
+                        ? 'task change'
+                        : 'task changes'}{' '}
+                      ready for your Primary Calendar
+                    </div>
+                    <div className="text-sm text-[var(--text-muted)] leading-snug tabular-nums">
+                      {[
+                        pendingPrimarySync.toCreate.length > 0
+                          ? `${pendingPrimarySync.toCreate.length} new`
+                          : null,
+                        pendingPrimarySync.toUpdate.length > 0
+                          ? `${pendingPrimarySync.toUpdate.length} updated`
+                          : null,
+                        pendingPrimarySync.toDelete.length > 0
+                          ? `${pendingPrimarySync.toDelete.length} removed`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSyncingPrimaryPending}
+                  onClick={() => setShowPendingPrimarySyncConfirm(true)}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${
+                      isSyncingPrimaryPending ? 'animate-spin' : ''
+                    }`}
+                  />
+                  {isSyncingPrimaryPending ? 'Syncing...' : 'Review & Sync'}
+                </button>
+              </div>
+            )}
+
           {/* Active Tab Content */}
           {activeTab === 'tasks' && (
             <TasksTab
@@ -3184,6 +4289,8 @@ function ClayStWorkspace() {
             <ScheduleTab
               tasks={allTasks}
               calendarEvents={calendarEvents}
+              linkedEventIds={scheduleLinkedEventIds}
+              primaryLinkTaskIds={primaryLinkTaskIds}
               settings={householdSettings}
               members={members}
               isSyncingCalendar={isSyncingCalendar}
@@ -3281,6 +4388,11 @@ function ClayStWorkspace() {
         members={members}
         currentUserEmail={user.email.toLowerCase()}
         hasWorkspaceToken={Boolean(accessToken)}
+        hasPrimaryLink={Boolean(
+          selectedTask &&
+            !selectedTask.isPrivate &&
+            primaryLinkTaskIds.has(selectedTask.id)
+        )}
         onClose={() => setIsDrawerOpen(false)}
         onSaveTask={handleSaveTask}
         onDeleteTask={handleDeleteTask}
@@ -3289,13 +4401,21 @@ function ClayStWorkspace() {
         onDownloadAttachment={handleDownloadAttachment}
       />
 
-      {/* Confirmation Prompt to Sync Claimed Member to Shared Google Calendar */}
+      {/* Confirmation Prompt to Sync Claimed Member to Google Calendar */}
       <ConfirmDialog
         isOpen={Boolean(pendingCalendarClaimTask)}
-        title="Update Shared Calendar Event?"
+        title={
+          activeCalendarMode === 'primary'
+            ? 'Update Your Primary Calendar Event?'
+            : 'Update Shared Calendar Event?'
+        }
         description={
           pendingCalendarClaimTask
-            ? `"${pendingCalendarClaimTask.title}" is linked to your shared Google Calendar. Would you like to update [Assigned: ${getAssigneeDisplayLabel(
+            ? `"${pendingCalendarClaimTask.title}" is linked to ${
+                activeCalendarMode === 'primary'
+                  ? 'your Primary Google Calendar'
+                  : 'your shared Google Calendar'
+              }. Would you like to update [Assigned: ${getAssigneeDisplayLabel(
                 pendingCalendarClaimTask.assignee,
                 householdSettings,
                 members
@@ -3307,6 +4427,38 @@ function ClayStWorkspace() {
         onCancel={() => setPendingCalendarClaimTask(null)}
         onConfirm={() => {
           void handleConfirmCalendarClaimSync();
+        }}
+      />
+
+      {/* Confirmation Prompt to Sync Pending Shared Household Tasks to User's Primary Google Calendar */}
+      <ConfirmDialog
+        isOpen={showPendingPrimarySyncConfirm}
+        title="Sync Household Tasks to Your Primary Calendar?"
+        description={`This will ${[
+          pendingPrimarySync.toCreate.length > 0
+            ? `add ${pendingPrimarySync.toCreate.length} new ${
+                pendingPrimarySync.toCreate.length === 1 ? 'event' : 'events'
+              }`
+            : null,
+          pendingPrimarySync.toUpdate.length > 0
+            ? `update ${pendingPrimarySync.toUpdate.length} ${
+                pendingPrimarySync.toUpdate.length === 1 ? 'event' : 'events'
+              }`
+            : null,
+          pendingPrimarySync.toDelete.length > 0
+            ? `remove ${pendingPrimarySync.toDelete.length} removed/undated ${
+                pendingPrimarySync.toDelete.length === 1 ? 'event' : 'events'
+              }`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(', ')} on your own Primary Google Calendar. Your personal events stay private and are never shared with other household members.`}
+        confirmLabel="Sync to Primary Calendar"
+        cancelLabel="Later"
+        onCancel={() => setShowPendingPrimarySyncConfirm(false)}
+        onConfirm={() => {
+          setShowPendingPrimarySyncConfirm(false);
+          void handleSyncPendingPrimaryTasks();
         }}
       />
 
