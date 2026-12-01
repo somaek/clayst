@@ -393,6 +393,114 @@
         "updatedAt"
       ]
     },
+    "PrivateTask": {
+      "title": "PrivateTask",
+      "description": "An owner-only private task isolated under the user's profile, invisible to other household members and synced with the user's Primary Google Calendar.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique task identifier matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the task owner matching parent path UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "householdId": {
+          "type": "string",
+          "description": "Household ID scoping where this private task is displayed for the owner",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPrivate": {
+          "type": "boolean",
+          "description": "Must always be true for documents in privateTasks"
+        },
+        "title": {
+          "type": "string",
+          "description": "Primary task title",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Multi-line notes and details for the task",
+          "maxLength": 5000
+        },
+        "nextStep": {
+          "type": "string",
+          "description": "Optional short immediate next action callout",
+          "maxLength": 300
+        },
+        "assignee": {
+          "type": "string",
+          "description": "Owner email address",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "dueDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional due timestamp for the task"
+        },
+        "isAllDay": {
+          "type": "boolean",
+          "description": "Whether the due date represents an all-day event"
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Bounded checklist of subtasks ({ id, title, isCompleted })"
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Bounded list of personal Drive file or web link attachments"
+        },
+        "calendarEventId": {
+          "type": "string",
+          "description": "Nullable Primary Google Calendar event ID linked to this private task",
+          "maxLength": 256
+        },
+        "isCompleted": {
+          "type": "boolean",
+          "description": "Whether the task is completed"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Email of the user who created the task",
+          "maxLength": 256
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "householdId",
+        "isPrivate",
+        "title",
+        "description",
+        "assignee",
+        "isAllDay",
+        "subtasks",
+        "attachments",
+        "isCompleted",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "CalendarCacheEvent": {
       "title": "CalendarCacheEvent",
       "description": "Household-scoped cached Google Calendar event summary for instant Schedule rendering across reloads and offline sessions.",
@@ -473,6 +581,10 @@
     "/userProfiles/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private owner-only user profile and active household pointer"
+    },
+    "/userProfiles/{uid}/privateTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PrivateTask" },
+      "description": "Owner-only private tasks isolated from all other household members and synced with the user's Primary Google Calendar"
     },
     "/households/{householdId}": {
       "schema": { "$ref": "#/entities/Household" },

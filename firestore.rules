@@ -224,6 +224,64 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: PrivateTask (Owner-only isolated task)
+    function isValidPrivateTask(data, taskId, uid) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'householdId',
+          'isPrivate',
+          'title',
+          'description',
+          'assignee',
+          'isAllDay',
+          'subtasks',
+          'attachments',
+          'isCompleted',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'householdId',
+          'isPrivate',
+          'title',
+          'description',
+          'nextStep',
+          'assignee',
+          'dueDate',
+          'isAllDay',
+          'subtasks',
+          'attachments',
+          'calendarEventId',
+          'isCompleted',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == taskId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == uid && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.householdId is string && isValidId(data.householdId)
+        && data.isPrivate is bool && data.isPrivate == true
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.description is string && data.description.size() <= 5000
+        && (!('nextStep' in data) || data.nextStep == null || (data.nextStep is string && data.nextStep.size() <= 300))
+        && data.assignee is string && data.assignee.size() >= 1 && data.assignee.size() <= 256
+        && (!('dueDate' in data) || data.dueDate == null || data.dueDate is timestamp)
+        && data.isAllDay is bool
+        && data.subtasks is list && data.subtasks.size() <= 100
+        && (data.subtasks.size() == 0 || data.subtasks[0] is map)
+        && data.attachments is list && data.attachments.size() <= 50
+        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (!('calendarEventId' in data) || data.calendarEventId == null || (data.calendarEventId is string && data.calendarEventId.size() <= 256))
+        && data.isCompleted is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 256
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprint: CalendarCacheEvent
     function isValidCalendarCacheEvent(data, eventId) {
       return data.keys().hasAll([
@@ -292,6 +350,55 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if false;
+
+      // Owner-Only Private Tasks Subcollection (Zero-Trust PII & Privacy Isolation)
+      match /privateTasks/{taskId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow list: if isVerifiedEmail()
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+        allow create: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && isValidPrivateTask(incoming(), taskId, uid)
+          && isHouseholdMember(incoming().householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && isValidPrivateTask(incoming(), taskId, uid)
+          && existing().ownerUid == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().householdId == existing().householdId
+          && incoming().isPrivate == true
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'description',
+            'nextStep',
+            'assignee',
+            'dueDate',
+            'isAllDay',
+            'subtasks',
+            'attachments',
+            'calendarEventId',
+            'isCompleted',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(taskId)
+          && request.auth.uid == uid
+          && existing().ownerUid == request.auth.uid;
+      }
     }
 
     // Multi-User Households

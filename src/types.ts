@@ -32,6 +32,9 @@ export interface HouseholdTask {
   attachments: TaskAttachment[];
   calendarEventId: string | null;
   isCompleted: boolean;
+  isPrivate?: boolean;
+  ownerUid?: string | null;
+  householdId?: string;
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;

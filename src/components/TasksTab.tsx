@@ -10,6 +10,7 @@ import {
   ListChecks,
   X,
   UserCheck,
+  Lock,
 } from 'lucide-react';
 import {
   HouseholdMember,
@@ -56,9 +57,16 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     return members.filter((m) => m.email.toLowerCase() !== myEmailLower);
   }, [members, myEmailLower]);
 
-  // Active unclaimed task badge count
+  // Active unclaimed task badge count (excludes private tasks)
   const activeUnclaimedCount = useMemo(() => {
-    return tasks.filter((t) => !t.isCompleted && t.assignee === 'EITHER').length;
+    return tasks.filter(
+      (t) => !t.isCompleted && !t.isPrivate && t.assignee === 'EITHER'
+    ).length;
+  }, [tasks]);
+
+  // Active private task badge count
+  const activePrivateCount = useMemo(() => {
+    return tasks.filter((t) => !t.isCompleted && Boolean(t.isPrivate)).length;
   }, [tasks]);
 
   // Filtered and sorted tasks (Due soonest first, then most recently updated)
@@ -71,14 +79,22 @@ export const TasksTab: React.FC<TasksTabProps> = ({
         if (statusFilter === 'COMPLETED' && !t.isCompleted) return false;
 
         if (ownerFilter === 'MINE') {
-          if (!isTaskAssignedToEmail(t.assignee, myEmailLower, settings)) {
+          if (
+            !t.isPrivate &&
+            !isTaskAssignedToEmail(t.assignee, myEmailLower, settings)
+          ) {
             return false;
           }
+        } else if (ownerFilter === 'PRIVATE') {
+          if (!t.isPrivate) return false;
         } else if (ownerFilter === 'UNCLAIMED') {
-          if (t.assignee !== 'EITHER') return false;
+          if (t.isPrivate || t.assignee !== 'EITHER') return false;
         } else if (ownerFilter.startsWith('member:')) {
           const targetEmail = ownerFilter.slice('member:'.length);
-          if (!isTaskAssignedToEmail(t.assignee, targetEmail, settings)) {
+          if (
+            t.isPrivate ||
+            !isTaskAssignedToEmail(t.assignee, targetEmail, settings)
+          ) {
             return false;
           }
         }
@@ -149,7 +165,12 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     };
   };
 
-  const filterTabs: Array<{ id: string; label: string; count?: number }> = [
+  const filterTabs: Array<{
+    id: string;
+    label: string;
+    count?: number;
+    isPrivateTab?: boolean;
+  }> = [
     { id: 'ALL', label: 'All' },
     { id: 'MINE', label: 'Mine' },
     ...otherMembers.map((m) => ({
@@ -161,27 +182,33 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       label: 'Unclaimed',
       count: activeUnclaimedCount,
     },
+    {
+      id: 'PRIVATE',
+      label: 'Private',
+      count: activePrivateCount,
+      isPrivateTab: true,
+    },
   ];
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-3.5 pb-20">
       {/* Search Bar & Primary "+ New Task" Action */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search household tasks, next steps, or notes..."
-            className="w-full min-h-[46px] rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] pl-11 pr-10 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-terracotta)]"
+            className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] pl-10 pr-10 py-2 text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-terracotta)]"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -191,7 +218,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
         <button
           type="button"
           onClick={onCreateNewTask}
-          className="hidden sm:inline-flex min-h-[46px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold items-center justify-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+          className="hidden sm:inline-flex min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           New Task
@@ -199,9 +226,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       </div>
 
       {/* Filter Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Dynamic Multi-Member / Unclaimed Filter Controls */}
-        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] overflow-x-auto max-w-full">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* Dynamic Multi-Member / Unclaimed / Private Filter Controls */}
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] overflow-x-auto max-w-full">
           {filterTabs.map((tab) => {
             const active = ownerFilter === tab.id;
             return (
@@ -209,17 +236,24 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setOwnerFilter(tab.id)}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] px-3 py-1 rounded-lg text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs border border-[var(--border-subtle)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
+                {tab.isPrivateTab && (
+                  <Lock className="w-3.5 h-3.5 text-[var(--accent-sage)]" />
+                )}
                 <span>{tab.label}</span>
                 {typeof tab.count === 'number' && tab.count > 0 && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
-                      active
+                    className={`px-1.5 py-0.5 rounded-md text-sm leading-none font-bold tabular-nums ${
+                      tab.isPrivateTab
+                        ? active
+                          ? 'bg-[var(--accent-sage)] text-white dark:text-[#181412]'
+                          : 'bg-[var(--bg-card)] text-[var(--accent-sage)]'
+                        : active
                         ? 'bg-[var(--accent-terracotta)] text-white dark:text-[#181412]'
                         : 'bg-[var(--bg-card)] text-[var(--accent-terracotta)]'
                     }`}
@@ -233,7 +267,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
         </div>
 
         {/* Active / Completed Status Controls */}
-        <div className="flex items-center gap-1 p-1.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)]">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)]">
           {(
             [
               { id: 'ACTIVE', label: 'Active' },
@@ -246,7 +280,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 key={st.id}
                 type="button"
                 onClick={() => setStatusFilter(st.id)}
-                className={`min-h-[36px] px-3.5 py-1 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[38px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs border border-[var(--border-subtle)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -261,38 +295,42 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
       {/* Task Cards List or Cozy Empty State */}
       {visibleTasks.length === 0 ? (
-        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-10 text-center max-w-lg mx-auto my-6">
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center max-w-lg mx-auto my-4">
           <img
             src="/assets/aistudio/image_04dd6c6e.png"
             alt="Clay St mascot holding checklist"
             referrerPolicy="no-referrer"
-            className="w-28 h-28 rounded-3xl mx-auto mb-4 object-cover shadow-xs"
+            className="w-24 h-24 rounded-2xl mx-auto mb-3 object-cover shadow-xs"
           />
           <h3 className="text-xl font-display font-semibold text-[var(--text-primary)]">
             {searchQuery
               ? 'No matching tasks found'
               : statusFilter === 'COMPLETED'
               ? 'No completed tasks yet'
+              : ownerFilter === 'PRIVATE'
+              ? 'No private tasks yet'
               : ownerFilter === 'UNCLAIMED'
               ? 'All unclaimed tasks are taken care of!'
               : 'Your household list is calm & clear'}
           </h3>
-          <p className="text-sm text-[var(--text-secondary)] mt-1.5 mb-6 leading-relaxed">
+          <p className="text-[15px] text-[var(--text-secondary)] mt-1.5 mb-4 leading-snug">
             {searchQuery
               ? 'Try clearing your search or switching filter tabs.'
+              : ownerFilter === 'PRIVATE'
+              ? 'Check "Private Task" at the bottom of a new task to keep personal items hidden from other household members and synced to your Primary Calendar.'
               : 'Add a household task with an immediate next step so everyone stays effortlessly in sync.'}
           </p>
           <button
             type="button"
             onClick={onCreateNewTask}
-            className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             New Task
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {visibleTasks.map((task) => {
             const assigneeLabel = getAssigneeDisplayLabel(
               task.assignee,
@@ -313,9 +351,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               <div
                 key={task.id}
                 onClick={() => onSelectTask(task)}
-                className="group rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] p-4 sm:p-5 transition-colors cursor-pointer"
+                className="group rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] p-3 sm:p-3.5 transition-colors cursor-pointer"
               >
-                <div className="flex items-start gap-3.5">
+                <div className="flex items-start gap-2.5">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -327,7 +365,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         ? `Mark "${task.title}" active`
                         : `Complete "${task.title}"`
                     }
-                    className="min-h-[44px] min-w-[44px] -ml-2 -mt-2 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-sage)] transition-colors cursor-pointer shrink-0"
+                    className="min-h-[40px] min-w-[40px] -ml-1.5 -mt-1.5 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-sage)] transition-colors cursor-pointer shrink-0"
                   >
                     {task.isCompleted ? (
                       <CheckCircle2 className="w-5 h-5 text-[var(--accent-sage)]" />
@@ -337,9 +375,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   </button>
 
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start justify-between gap-2.5">
                       <h3
-                        className={`text-base font-display font-semibold leading-snug ${
+                        className={`text-[17px] font-display font-semibold leading-snug ${
                           task.isCompleted
                             ? 'line-through text-[var(--text-muted)]'
                             : 'text-[var(--text-primary)]'
@@ -348,7 +386,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         {task.title}
                       </h3>
 
-                      {!task.isCompleted && task.assignee === 'EITHER' && (
+                      {!task.isCompleted &&
+                        !task.isPrivate &&
+                        task.assignee === 'EITHER' && (
                         <button
                           type="button"
                           disabled={claimingTaskId === task.id}
@@ -362,9 +402,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                             }
                           }}
                           aria-label={`Claim "${task.title}"`}
-                          className="min-h-[40px] px-3.5 py-1.5 -mt-1 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--accent-ochre)] hover:text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                          className="min-h-[36px] px-3 py-1 -mt-0.5 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-ochre)] hover:text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                         >
-                          <UserCheck className="w-3.5 h-3.5" />
+                          <UserCheck className="w-4 h-4" />
                           <span>
                             {claimingTaskId === task.id ? 'Claiming...' : 'Claim'}
                           </span>
@@ -373,8 +413,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     </div>
 
                     {task.nextStep && !task.isCompleted && (
-                      <div className="mt-2.5 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] px-3 py-2 flex items-center gap-2 text-xs">
-                        <Sparkles className="w-3.5 h-3.5 text-[var(--accent-ochre)] shrink-0" />
+                      <div className="mt-1.5 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] px-2.5 py-1.5 flex items-center gap-2 text-sm">
+                        <Sparkles className="w-4 h-4 text-[var(--accent-ochre)] shrink-0" />
                         <span className="font-bold text-[var(--accent-ochre)] shrink-0">
                           Next Step:
                         </span>
@@ -385,18 +425,25 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     )}
 
                     {/* Clean Unboxed Metadata Row with · Separators */}
-                    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)]">
-                      <span
-                        className={`font-bold ${
-                          task.assignee === 'EITHER'
-                            ? 'text-[var(--accent-ochre)]'
-                            : isAssignedToMe
-                            ? 'text-[var(--accent-terracotta)]'
-                            : 'text-[var(--accent-sage)]'
-                        }`}
-                      >
-                        {assigneeLabel}
-                      </span>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-[var(--text-secondary)]">
+                      {task.isPrivate ? (
+                        <span className="inline-flex items-center gap-1 font-bold text-[var(--accent-sage)]">
+                          <Lock className="w-3.5 h-3.5" />
+                          Private
+                        </span>
+                      ) : (
+                        <span
+                          className={`font-bold ${
+                            task.assignee === 'EITHER'
+                              ? 'text-[var(--accent-ochre)]'
+                              : isAssignedToMe
+                              ? 'text-[var(--accent-terracotta)]'
+                              : 'text-[var(--accent-sage)]'
+                          }`}
+                        >
+                          {assigneeLabel}
+                        </span>
+                      )}
 
                       {dueInfo && (
                         <>
@@ -408,9 +455,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                                 : ''
                             }`}
                           >
-                            <Calendar className="w-3.5 h-3.5" />
+                            <Calendar className="w-4 h-4" />
                             {dueInfo.text}
-                            {task.calendarEventId && ' (Synced)'}
+                            {task.calendarEventId &&
+                              (task.isPrivate ? ' (Primary Cal)' : ' (Synced)')}
                           </span>
                         </>
                       )}
@@ -419,7 +467,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 tabular-nums">
-                            <ListChecks className="w-3.5 h-3.5" />
+                            <ListChecks className="w-4 h-4" />
                             {doneSubtasks}/{task.subtasks.length} subtasks
                           </span>
                         </>
@@ -429,7 +477,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 tabular-nums">
-                            <Paperclip className="w-3.5 h-3.5" />
+                            <Paperclip className="w-4 h-4" />
                             {task.attachments.length}{' '}
                             {task.attachments.length === 1 ? 'file' : 'files'}
                           </span>
@@ -449,7 +497,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
         type="button"
         onClick={onCreateNewTask}
         aria-label="Create new task"
-        className="fixed right-5 bottom-20 md:bottom-8 z-30 min-h-[52px] px-5 py-3 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] font-display font-semibold text-sm shadow-lg inline-flex items-center gap-2 hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+        className="fixed right-4 bottom-20 md:bottom-6 z-30 min-h-[48px] px-4 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] font-display font-semibold text-[15px] shadow-lg inline-flex items-center gap-2 hover:opacity-95 active:scale-95 transition-all cursor-pointer"
       >
         <Plus className="w-5 h-5" />
         <span>New Task</span>

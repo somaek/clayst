@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Clock,
   UserCheck,
+  Lock,
 } from 'lucide-react';
 import {
   CalendarEventItem,
@@ -193,14 +194,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-20">
+    <div className="space-y-4 pb-20">
       {/* Agenda Header & Manual Sync Bar */}
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
+          <h2 className="text-lg font-display font-semibold text-[var(--text-primary)] leading-tight">
             Shared Household Schedule
           </h2>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums truncate">
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5 tabular-nums truncate">
             Calendar:{' '}
             <span className="font-semibold text-[var(--text-primary)]">
               {settings.sharedCalendarName ||
@@ -225,7 +226,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           type="button"
           disabled={isSyncingCalendar}
           onClick={() => void onSyncCalendar()}
-          className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 shrink-0"
+          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 shrink-0"
         >
           <RefreshCw
             className={`w-4 h-4 text-[var(--accent-terracotta)] ${
@@ -238,25 +239,25 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
       {/* Chronological Day Groups */}
       {dayGroups.length === 0 ? (
-        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-10 text-center max-w-lg mx-auto my-6">
-          <div className="w-12 h-12 rounded-2xl bg-[var(--bg-container)] flex items-center justify-center text-[var(--accent-terracotta)] mx-auto mb-3">
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center max-w-lg mx-auto my-4">
+          <div className="w-11 h-11 rounded-xl bg-[var(--bg-container)] flex items-center justify-center text-[var(--accent-terracotta)] mx-auto mb-2.5">
             <Calendar className="w-6 h-6" />
           </div>
-          <h3 className="text-lg font-display font-semibold text-[var(--text-primary)]">
+          <h3 className="text-xl font-display font-semibold text-[var(--text-primary)]">
             Nothing scheduled on the horizon
           </h3>
-          <p className="text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">
+          <p className="text-[15px] text-[var(--text-secondary)] mt-1.5 leading-snug">
             Dated household tasks and shared Google Calendar events will appear
             here in a chronological day-by-day agenda.
           </p>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {dayGroups.map((group) => (
-            <section key={group.dayKey} className="space-y-2.5">
-              <div className="flex items-baseline gap-2.5 px-1">
+            <section key={group.dayKey} className="space-y-2">
+              <div className="flex items-baseline gap-2 px-1">
                 <h3
-                  className={`text-base font-display font-semibold ${
+                  className={`text-lg font-display font-semibold ${
                     group.isOverdueGroup
                       ? 'text-[#B93829] dark:text-[#F3A78C]'
                       : 'text-[var(--text-primary)]'
@@ -264,12 +265,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 >
                   {group.heading}
                 </h3>
-                <span className="text-xs font-semibold text-[var(--text-muted)] tabular-nums">
+                <span className="text-sm font-semibold text-[var(--text-muted)] tabular-nums">
                   · {group.subHeading}
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {group.items.map((item) => {
                   if (item.kind === 'task') {
                     const task = item.task;
@@ -289,9 +290,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                       <div
                         key={`task_${task.id}`}
                         onClick={() => onSelectTask(task)}
-                        className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] p-4 transition-colors cursor-pointer"
+                        className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] p-3 sm:p-3.5 transition-colors cursor-pointer"
                       >
-                        <div className="flex items-start gap-3">
+                        <div className="flex items-start gap-2.5">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -299,7 +300,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                               void onToggleTaskComplete(task);
                             }}
                             aria-label={`Complete ${task.title}`}
-                            className="min-h-[44px] min-w-[44px] -ml-2 -mt-2 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-sage)] transition-colors cursor-pointer shrink-0"
+                            className="min-h-[40px] min-w-[40px] -ml-1.5 -mt-1.5 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-sage)] transition-colors cursor-pointer shrink-0"
                           >
                             {task.isCompleted ? (
                               <CheckCircle2 className="w-5 h-5 text-[var(--accent-sage)]" />
@@ -310,15 +311,16 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <h4 className="text-sm font-display font-semibold text-[var(--text-primary)]">
+                              <h4 className="text-[17px] font-display font-semibold text-[var(--text-primary)] leading-snug">
                                 {task.title}
                               </h4>
-                              <div className="flex items-center gap-2.5 shrink-0">
-                                <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums inline-flex items-center gap-1">
-                                  <Clock className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-sm font-semibold text-[var(--text-secondary)] tabular-nums inline-flex items-center gap-1">
+                                  <Clock className="w-4 h-4 text-[var(--accent-terracotta)]" />
                                   {timeStr}
                                 </span>
                                 {!task.isCompleted &&
+                                  !task.isPrivate &&
                                   task.assignee === 'EITHER' && (
                                     <button
                                       type="button"
@@ -333,9 +335,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                         }
                                       }}
                                       aria-label={`Claim "${task.title}"`}
-                                      className="min-h-[38px] px-3 py-1 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--accent-ochre)] hover:text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                      className="min-h-[36px] px-3 py-1 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-ochre)] hover:text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
                                     >
-                                      <UserCheck className="w-3.5 h-3.5" />
+                                      <UserCheck className="w-4 h-4" />
                                       <span>
                                         {claimingTaskId === task.id
                                           ? 'Claiming...'
@@ -347,8 +349,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                             </div>
 
                             {task.nextStep && (
-                              <div className="mt-2 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] px-2.5 py-1.5 flex items-center gap-1.5 text-xs">
-                                <Sparkles className="w-3.5 h-3.5 text-[var(--accent-ochre)] shrink-0" />
+                              <div className="mt-1.5 rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] px-2.5 py-1.5 flex items-center gap-1.5 text-sm">
+                                <Sparkles className="w-4 h-4 text-[var(--accent-ochre)] shrink-0" />
                                 <span className="font-bold text-[var(--accent-ochre)] shrink-0">
                                   Next Step:
                                 </span>
@@ -358,16 +360,29 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                               </div>
                             )}
 
-                            <div className="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                              <span className="font-bold text-[var(--accent-terracotta)]">
-                                Clay St Task
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>{assigneeLabel}</span>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-[var(--text-secondary)]">
+                              {task.isPrivate ? (
+                                <span className="font-bold text-[var(--accent-sage)] inline-flex items-center gap-1">
+                                  <Lock className="w-3.5 h-3.5" />
+                                  Private Task
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="font-bold text-[var(--accent-terracotta)]">
+                                    Clay St Task
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{assigneeLabel}</span>
+                                </>
+                              )}
                               {task.calendarEventId && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span>Linked to Calendar</span>
+                                  <span>
+                                    {task.isPrivate
+                                      ? 'Linked to Primary Calendar'
+                                      : 'Linked to Calendar'}
+                                  </span>
                                 </>
                               )}
                             </div>
@@ -388,26 +403,26 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   return (
                     <div
                       key={`cal_${ev.id}`}
-                      className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Calendar className="w-4 h-4 text-[var(--accent-sage)] shrink-0" />
-                          <h4 className="text-sm font-display font-semibold text-[var(--text-primary)] truncate">
+                          <h4 className="text-base font-display font-semibold text-[var(--text-primary)] truncate">
                             {ev.summary}
                           </h4>
-                          <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                          <span className="text-sm text-[var(--text-secondary)] tabular-nums">
                             · {timeStr}
                           </span>
                         </div>
 
                         {ev.description && (
-                          <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">
+                          <p className="text-sm text-[var(--text-secondary)] mt-1 line-clamp-2 leading-snug">
                             {ev.description}
                           </p>
                         )}
 
-                        <div className="mt-1.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--text-muted)]">
                           <span className="font-semibold text-[var(--accent-sage)]">
                             Shared Calendar Event (Unlinked)
                           </span>
@@ -421,7 +436,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                 className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] underline"
                               >
                                 View in Calendar
-                                <ExternalLink className="w-3 h-3" />
+                                <ExternalLink className="w-3.5 h-3.5" />
                               </a>
                             </>
                           )}
@@ -432,9 +447,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                         type="button"
                         disabled={trackingEventId === ev.id}
                         onClick={() => void handleTrackClick(ev)}
-                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                       >
-                        <PlusCircle className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                        <PlusCircle className="w-4 h-4 text-[var(--accent-terracotta)]" />
                         {trackingEventId === ev.id
                           ? 'Tracking...'
                           : 'Track as Task'}

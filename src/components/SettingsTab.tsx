@@ -544,32 +544,32 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const pendingInvites = invites.filter((inv) => inv.status === 'pending');
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-4 pb-20">
       {/* 1. Account & Appearance Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 flex flex-col justify-between gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
           <div>
-            <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+            <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
               Signed-In Member
             </h2>
-            <div className="mt-4 flex items-center gap-3.5">
+            <div className="mt-3 flex items-center gap-3">
               {user.photoURL ? (
                 <img
                   src={user.photoURL}
                   alt={user.displayName || 'Member avatar'}
                   referrerPolicy="no-referrer"
-                  className="w-12 h-12 rounded-2xl object-cover border border-[var(--border-subtle)]"
+                  className="w-11 h-11 rounded-xl object-cover border border-[var(--border-subtle)]"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-2xl bg-[var(--bg-container)] flex items-center justify-center font-display font-bold text-lg text-[var(--accent-terracotta)]">
+                <div className="w-11 h-11 rounded-xl bg-[var(--bg-container)] flex items-center justify-center font-display font-bold text-lg text-[var(--accent-terracotta)]">
                   {(user.displayName || user.email || 'C')[0].toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="font-display font-semibold text-base text-[var(--text-primary)] truncate">
+                <div className="font-display font-semibold text-[16px] text-[var(--text-primary)] truncate">
                   {user.displayName || 'Clay St Member'}
                 </div>
-                <div className="text-xs text-[var(--text-secondary)] truncate">
+                <div className="text-sm text-[var(--text-secondary)] truncate">
                   {user.email} · {user.emailVerified ? 'Verified' : 'Unverified'}{' '}
                   ·{' '}
                   <span className="font-bold text-[var(--text-primary)]">
@@ -580,35 +580,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-            <span className="text-xs text-[var(--text-muted)] truncate">
+          <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <span className="text-sm text-[var(--text-muted)] truncate tabular-nums">
               {household.name} · {members.length}{' '}
               {members.length === 1 ? 'member' : 'members'}
             </span>
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] hover:opacity-90 inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] hover:opacity-90 inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
               Sign Out
             </button>
           </div>
         </div>
 
         {/* Appearance Selector (Light / System / Dark) */}
-        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 flex flex-col justify-between gap-4">
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
           <div>
-            <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+            <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
               Appearance &amp; Theme
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-1">
+            <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
               Warm Clay St paper palette in Light mode or cozy kiln charcoal in
               Dark mode. Saved automatically on this device.
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 p-1.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)]">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)]">
             {(
               [
                 { id: 'light', label: 'Light', icon: Sun },
@@ -623,7 +623,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeAppearance(item.id)}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[42px] px-3 py-2 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[var(--bg-card)] text-[var(--accent-terracotta)] shadow-xs border border-[var(--border-subtle)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -642,16 +642,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       <PWAInstallCard pwa={pwaInstall} onInstalled={onAppInstalled} />
 
       {/* 2. Google Workspace OAuth Scopes Connect / Retry Card */}
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[var(--accent-terracotta)]" />
-              <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+              <KeyRound className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
+              <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Google Workspace Permissions (Calendar &amp; Drive)
               </h2>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
               Session:{' '}
               <span
                 className={`font-bold ${
@@ -667,22 +667,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               {' · '}
               <span>
                 {isSilentRefreshConfigured
-                  ? 'Silent refresh enabled'
+                  ? 'Fast 1-click refresh (GIS)'
                   : 'Quick 1-click resume'}
               </span>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {hasWorkspaceToken ? (
               <button
                 type="button"
                 disabled={isLoadingPickers}
                 onClick={() => void loadWorkspacePickers()}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 hover:border-[var(--accent-terracotta)] transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 hover:border-[var(--accent-terracotta)] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-4 h-4 ${
                     isLoadingPickers ? 'animate-spin' : ''
                   }`}
                 />
@@ -692,18 +692,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <button
                 type="button"
                 onClick={() => void onConnectWorkspace()}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
               >
-                <KeyRound className="w-3.5 h-3.5" />
+                <KeyRound className="w-4 h-4" />
                 Resume Google Session
               </button>
             )}
             <button
               type="button"
               onClick={() => void onReauthorizePermissions()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <KeyRound className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+              <KeyRound className="w-4 h-4 text-[var(--accent-terracotta)]" />
               Grant / Update Permissions
             </button>
           </div>
@@ -711,16 +711,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
 
       {/* 3. Household Members, Roles & Invites Card */}
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[var(--accent-terracotta)]" />
-              <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+              <Users className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
+              <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Household Members &amp; Invitations
               </h2>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] mt-1">
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug">
               Invited people auto-join when signing in with their Google email,
               or by opening your household invite link below.
             </p>
@@ -731,17 +731,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <button
               type="button"
               onClick={() => setShowLeaveConfirm(true)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[#B93829] text-xs font-bold text-[#B93829] dark:text-[#F3A78C] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[#B93829] text-sm font-bold text-[#B93829] dark:text-[#F3A78C] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
               Leave Household
             </button>
           )}
         </div>
 
         {/* Shareable Household Invite Link */}
-        <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-2">
-          <div className="text-xs font-bold text-[var(--text-primary)]">
+        <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2">
+          <div className="text-sm font-bold text-[var(--text-primary)]">
             Shareable Household Invite Link
           </div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -750,45 +750,45 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               readOnly
               value={inviteUrl}
               onFocus={(e) => e.currentTarget.select()}
-              className="flex-1 min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-xs font-mono text-[var(--text-primary)]"
+              className="flex-1 min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm font-mono text-[var(--text-primary)]"
             />
             <button
               type="button"
               onClick={() => void handleCopyText(inviteUrl, setCopiedInviteLink)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
               {copiedInviteLink ? (
                 <>
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-4 h-4" />
                   Copied Link
                 </>
               ) : (
                 <>
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-4 h-4" />
                   Copy Invite Link
                 </>
               )}
             </button>
           </div>
-          <p className="text-[11px] text-[var(--text-muted)]">
+          <p className="text-sm text-[var(--text-muted)] leading-snug">
             Dynamically uses this deployment&apos;s URL ({currentOrigin}). For
             security, invited emails must still be listed below before joining.
           </p>
         </div>
 
         {/* Active Members Hairline List */}
-        <div className="space-y-2">
-          <div className="text-xs font-bold text-[var(--text-secondary)]">
+        <div className="space-y-1.5">
+          <div className="text-sm font-bold text-[var(--text-secondary)] tabular-nums">
             Active Members ({members.length})
           </div>
-          <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
+          <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
             {members.map((member) => {
               const isMe = member.uid === user.uid;
               const isSoleAdmin = member.role === 'admin' && adminCount <= 1;
               return (
                 <div
                   key={member.uid}
-                  className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3 sm:px-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {member.photoURL ? (
@@ -799,16 +799,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         className="w-9 h-9 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
                       />
                     ) : (
-                      <div className="w-9 h-9 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center font-display font-bold text-xs text-[var(--accent-terracotta)] shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center font-display font-bold text-sm text-[var(--accent-terracotta)] shrink-0">
                         {(member.displayName || member.email || 'M')[0].toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                      <div className="text-[15px] font-bold text-[var(--text-primary)] truncate">
                         {member.displayName}
                         {isMe ? ' (You)' : ''}
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)] truncate">
+                      <div className="text-sm text-[var(--text-secondary)] truncate">
                         {member.email} ·{' '}
                         <span
                           className={
@@ -838,9 +838,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                                 member.role === 'admin' ? 'Member' : 'Admin'
                               }`
                         }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
                       >
-                        <Shield className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                        <Shield className="w-4 h-4 text-[var(--accent-terracotta)]" />
                         {updatingRoleUid === member.uid
                           ? 'Updating...'
                           : member.role === 'admin'
@@ -868,11 +868,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
         {/* Pending Invitations (Admin) */}
         {isAdmin && pendingInvites.length > 0 && (
-          <div className="space-y-2">
-            <div className="text-xs font-bold text-[var(--text-secondary)]">
+          <div className="space-y-1.5">
+            <div className="text-sm font-bold text-[var(--text-secondary)] tabular-nums">
               Pending Invitations ({pendingInvites.length})
             </div>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
+            <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
               {pendingInvites.map((inv) => {
                 const needsShare =
                   !inv.calendarShared ||
@@ -880,13 +880,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 return (
                   <div
                     key={inv.id}
-                    className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-3 sm:px-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                      <div className="text-[15px] font-bold text-[var(--text-primary)] truncate">
                         {inv.inviteeName || inv.inviteeEmail}
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      <div className="text-sm text-[var(--text-secondary)] leading-snug">
                         {inv.inviteeEmail} ·{' '}
                         <span className="font-semibold text-[var(--text-primary)]">
                           {inv.role === 'admin' ? 'Admin' : 'Member'}
@@ -929,10 +929,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           type="button"
                           disabled={retryingShareId === inv.id}
                           onClick={() => setPendingRetryShareInvite(inv)}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
                         >
                           <RefreshCw
-                            className={`w-3.5 h-3.5 ${
+                            className={`w-4 h-4 ${
                               retryingShareId === inv.id ? 'animate-spin' : ''
                             }`}
                           />
@@ -942,9 +942,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setPendingRevokeInvite(inv)}
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[#B93829] text-xs font-bold text-[var(--text-secondary)] hover:text-[#B93829] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[#B93829] text-sm font-bold text-[var(--text-secondary)] hover:text-[#B93829] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                         Revoke
                       </button>
                     </div>
@@ -957,7 +957,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
         {/* Sharing Result Banner (partial/manual fallback links if needed) */}
         {lastShareOutcome && (
-          <div className="rounded-2xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-4 text-xs space-y-1.5">
+          <div className="rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-3.5 text-sm space-y-1">
             <div className="font-bold text-[var(--text-primary)]">
               Google Workspace Sharing Result for {lastShareOutcome.email}
             </div>
@@ -979,7 +979,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="inline-flex items-center gap-1 font-bold text-[var(--accent-terracotta)] underline"
                     >
                       Open Calendar Settings
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </>
                 )}
@@ -1002,7 +1002,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="inline-flex items-center gap-1 font-bold text-[var(--accent-terracotta)] underline"
                     >
                       Open Drive Folder
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </>
                 )}
@@ -1014,25 +1014,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {isAdmin && (
           <form
             onSubmit={handleRequestInviteSubmit}
-            className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3.5"
+            className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-3"
           >
             <div className="flex items-center gap-2">
               <UserPlus className="w-4 h-4 text-[var(--accent-terracotta)]" />
-              <span className="text-xs font-bold text-[var(--text-primary)]">
+              <span className="text-sm font-bold text-[var(--text-primary)]">
                 Invite Spouse or Additional Household Member
               </span>
             </div>
 
             {inviteError && (
-              <div className="rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-xs font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-center gap-2">
+              <div className="rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-sm font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{inviteError}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
               <div className="md:col-span-3">
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                <label className="block text-sm text-[var(--text-secondary)] mb-1">
                   Display Name
                 </label>
                 <input
@@ -1040,12 +1040,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   value={inviteName}
                   onChange={(e) => setInviteName(e.target.value)}
                   placeholder="e.g., Alex"
-                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                 />
               </div>
 
               <div className="md:col-span-5">
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                <label className="block text-sm text-[var(--text-secondary)] mb-1">
                   Google Email Address
                 </label>
                 <input
@@ -1054,12 +1054,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   placeholder="member@gmail.com"
-                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                 />
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                <label className="block text-sm text-[var(--text-secondary)] mb-1">
                   Role
                 </label>
                 <select
@@ -1067,7 +1067,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   onChange={(e) =>
                     setInviteRole(e.target.value as HouseholdRole)
                   }
-                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                 >
                   <option value="admin">Admin</option>
                   <option value="member">Member</option>
@@ -1078,9 +1078,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <button
                   type="submit"
                   disabled={isInviting}
-                  className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
+                  <UserPlus className="w-4 h-4" />
                   {isInviting ? 'Inviting...' : 'Invite'}
                 </button>
               </div>
@@ -1092,21 +1092,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* 4. Shared Calendar & Drive Folder Configuration */}
       <form
         onSubmit={handleSaveHouseholdConfig}
-        className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-6"
+        className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+            <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
               Shared Calendar &amp; Google Drive Folder
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug">
               {isAdmin
                 ? 'Choose existing Google resources or create new ones for your household.'
                 : 'Managed by your household Admins. You can open the linked resources directly.'}
             </p>
           </div>
           {saveFeedback && (
-            <span className="text-xs font-bold text-[var(--accent-sage)]">
+            <span className="text-sm font-bold text-[var(--accent-sage)]">
               {saveFeedback}
             </span>
           )}
@@ -1116,7 +1116,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <>
             {/* Household Name */}
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+              <label className="block text-sm font-bold text-[var(--text-secondary)] mb-1">
                 Household Name
               </label>
               <input
@@ -1125,16 +1125,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 value={householdName}
                 onChange={(e) => setHouseholdName(e.target.value)}
                 placeholder="e.g., Clay St Home"
-                className="w-full max-w-md min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--text-primary)]"
+                className="w-full max-w-md min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-[15px] font-semibold text-[var(--text-primary)]"
               />
             </div>
 
             {/* Shared Calendar Picker + Manual ID + Create Calendar Button */}
-            <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3">
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
-                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                  <span className="text-sm font-bold text-[var(--text-primary)]">
                     Shared Google Calendar
                   </span>
                 </div>
@@ -1145,16 +1145,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     setNewCalendarName(`${householdName.trim() || 'Clay St'} Calendar`);
                     setShowCreateCalendarModal(true);
                   }}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                  <CalendarPlus className="w-4 h-4 text-[var(--accent-terracotta)]" />
                   Create Calendar
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
                     Choose from your Google Calendars
                   </label>
                   <select
@@ -1172,7 +1172,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         setSharedCalendarName(found.summary);
                       }
                     }}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                   >
                     <option value="">
                       {calendars.length > 0
@@ -1188,7 +1188,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
                     Manual Shared Calendar ID
                   </label>
                   <input
@@ -1199,18 +1199,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       setSharedCalendarName(e.target.value);
                     }}
                     placeholder="primary or ...@group.calendar.google.com"
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                   />
                 </div>
               </div>
             </div>
 
             {/* Shared Drive Folder Picker + Manual ID + Create Folder Button */}
-            <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3">
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Folder className="w-4 h-4 text-[var(--accent-sage)]" />
-                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                  <span className="text-sm font-bold text-[var(--text-primary)]">
                     Shared Google Drive Folder (Attachments &amp; Backups)
                   </span>
                 </div>
@@ -1221,16 +1221,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     setNewFolderName(`${householdName.trim() || 'Clay St'} Shared Files`);
                     setShowCreateFolderModal(true);
                   }}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <FolderPlus className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                  <FolderPlus className="w-4 h-4 text-[var(--accent-terracotta)]" />
                   Create Folder
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
                     Choose from your Drive Folders
                   </label>
                   <select
@@ -1249,7 +1249,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         setSharedDriveFolderName('');
                       }
                     }}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                   >
                     <option value="">
                       {folders.length > 0
@@ -1265,7 +1265,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
                     Manual Shared Drive Folder ID
                   </label>
                   <input
@@ -1276,7 +1276,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       setSharedDriveFolderName(e.target.value);
                     }}
                     placeholder="Paste Drive Folder ID (or leave blank for root)"
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                   />
                 </div>
               </div>
@@ -1286,7 +1286,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <button
                 type="submit"
                 disabled={isSavingSettings}
-                className="min-h-[44px] px-6 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
                 {isSavingSettings ? 'Saving...' : 'Save Household Settings'}
@@ -1294,32 +1294,32 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           </>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-1">
+              <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
                 Shared Calendar
               </div>
-              <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+              <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
                 {household.sharedCalendarName || household.sharedCalendarId}
               </div>
               <a
                 href="https://calendar.google.com"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-terracotta)] hover:underline"
+                className="inline-flex items-center gap-1 text-sm font-bold text-[var(--accent-terracotta)] hover:underline"
               >
                 Open Google Calendar
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
 
-            <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-1">
+              <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Folder className="w-4 h-4 text-[var(--accent-sage)]" />
                 Shared Drive Folder
               </div>
-              <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+              <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
                 {household.sharedDriveFolderName ||
                   household.sharedDriveFolderId ||
                   'Drive Root'}
@@ -1334,10 +1334,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 }
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-sage)] hover:underline"
+                className="inline-flex items-center gap-1 text-sm font-bold text-[var(--accent-sage)] hover:underline"
               >
                 Open Google Drive
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
           </div>
@@ -1345,15 +1345,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </form>
 
       {/* 5. Portable JSON Backups, Restore & Vercel Deployment Card */}
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
-            <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+            <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
               Portable JSON Backups, Restore &amp; Vercel Portability
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed tabular-nums">
-              {tasksCount} {tasksCount === 1 ? 'task' : 'tasks'} · Full v2
-              snapshot includes household config, member roster, and tasks.
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug tabular-nums">
+              {tasksCount} shared {tasksCount === 1 ? 'task' : 'tasks'} · Full
+              v2 snapshot includes household config, member roster, and shared
+              tasks (private tasks are excluded).
               {household.lastBackupAt && (
                 <>
                   {' '}
@@ -1367,7 +1368,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
 
           {isAdmin && (
-            <label className="inline-flex items-center gap-2.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer shrink-0">
+            <label className="inline-flex items-center gap-2 text-sm font-bold text-[var(--text-primary)] cursor-pointer shrink-0">
               <input
                 type="checkbox"
                 checked={autoDailyBackup}
@@ -1402,18 +1403,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         />
 
         {localImportError && (
-          <div className="rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-xs font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-center gap-2">
+          <div className="rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-sm font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{localImportError}</span>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             disabled={isBackingUp}
             onClick={() => setShowBackupConfirm(true)}
-            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
           >
             <HardDriveUpload className="w-4 h-4" />
             {isBackingUp ? 'Backing Up to Drive...' : 'Back Up to Drive'}
@@ -1422,7 +1423,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             onClick={() => void openRestoreModal()}
-            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <HardDriveDownload className="w-4 h-4 text-[var(--accent-sage)]" />
             Restore from Drive
@@ -1431,7 +1432,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             onClick={onDownloadLocalBackup}
-            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4 text-[var(--accent-terracotta)]" />
             Download .json Backup
@@ -1440,7 +1441,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             onClick={() => localJsonInputRef.current?.click()}
-            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Upload className="w-4 h-4 text-[var(--accent-ochre)]" />
             Import .json File
@@ -1448,11 +1449,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
 
         {/* Collapsible Vercel Deployment & Sharing Checklist */}
-        <div className="pt-3 border-t border-[var(--border-subtle)]">
+        <div className="pt-2.5 border-t border-[var(--border-subtle)]">
           <button
             type="button"
             onClick={() => setShowVercelGuide((prev) => !prev)}
-            className="w-full min-h-[40px] flex items-center justify-between text-xs font-bold text-[var(--text-primary)] hover:text-[var(--accent-terracotta)] transition-colors cursor-pointer"
+            className="w-full min-h-[40px] flex items-center justify-between text-sm font-bold text-[var(--text-primary)] hover:text-[var(--accent-terracotta)] transition-colors cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Globe className="w-4 h-4 text-[var(--accent-terracotta)]" />
@@ -1466,7 +1467,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </button>
 
           {showVercelGuide && (
-            <div className="mt-3 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3 text-xs text-[var(--text-secondary)]">
+            <div className="mt-2.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5 text-sm text-[var(--text-secondary)]">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <span className="font-bold text-[var(--text-primary)]">
@@ -1481,22 +1482,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   onClick={() =>
                     void handleCopyText(currentOrigin, setCopiedOrigin)
                   }
-                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-auto"
                 >
                   {copiedOrigin ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-[var(--accent-sage)]" />
+                      <Check className="w-4 h-4 text-[var(--accent-sage)]" />
                       Copied Origin
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                       Copy Origin
                     </>
                   )}
                 </button>
               </div>
-              <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+              <ol className="list-decimal list-inside space-y-1.5 leading-snug">
                 <li>
                   In{' '}
                   <span className="font-bold text-[var(--text-primary)]">
@@ -1515,8 +1516,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   so Google Calendar &amp; Drive sign-in popups succeed.
                 </li>
                 <li>
-                  For zero-click background Google Calendar &amp; Drive refresh
-                  on every reload, set{' '}
+                  For fast 1-click Google Calendar &amp; Drive token refresh
+                  without repeated consent screens, set{' '}
                   <code className="font-mono">VITE_GOOGLE_OAUTH_CLIENT_ID</code>{' '}
                   in Vercel to your Google Cloud OAuth 2.0 Web Client ID (status:{' '}
                   <span className="font-bold text-[var(--text-primary)]">
@@ -1545,7 +1546,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-xl space-y-4">
+          <div className="max-w-md w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Create Shared Google Calendar
@@ -1558,13 +1559,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-snug">
               Creates a dedicated secondary calendar in your Google account and
               selects it for this household. Click Save Household Settings
               afterward to apply.
             </p>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+              <label className="block text-sm font-bold text-[var(--text-secondary)] mb-1">
                 Calendar Name
               </label>
               <input
@@ -1572,25 +1573,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 required
                 value={newCalendarName}
                 onChange={(e) => setNewCalendarName(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+              <label className="block text-sm font-bold text-[var(--text-secondary)] mb-1">
                 Description
               </label>
               <input
                 type="text"
                 value={newCalendarDesc}
                 onChange={(e) => setNewCalendarDesc(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
               />
             </div>
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={() => setShowCreateCalendarModal(false)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>
@@ -1598,7 +1599,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 type="button"
                 disabled={isCreatingCalendar || !newCalendarName.trim()}
                 onClick={() => setShowCreateCalendarConfirm(true)}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {isCreatingCalendar
                   ? 'Creating...'
@@ -1616,7 +1617,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-xl space-y-4">
+          <div className="max-w-md w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Create Shared Drive Folder
@@ -1629,12 +1630,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-snug">
               Creates a new folder in your Google Drive and selects its ID for
               household attachments and JSON backups.
             </p>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+              <label className="block text-sm font-bold text-[var(--text-secondary)] mb-1">
                 Folder Name
               </label>
               <input
@@ -1642,14 +1643,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 required
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
               />
             </div>
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={() => setShowCreateFolderModal(false)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>
@@ -1657,7 +1658,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 type="button"
                 disabled={isCreatingFolder || !newFolderName.trim()}
                 onClick={() => setShowCreateFolderConfirm(true)}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {isCreatingFolder ? 'Creating...' : 'Create & Select Folder'}
               </button>
@@ -1673,7 +1674,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-lg w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-xl space-y-4">
+          <div className="max-w-lg w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Restore from Google Drive Backup
@@ -1687,23 +1688,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-snug">
               Smart Merge adds missing tasks and updates existing tasks only
               when the backup is newer. Admins can also restore household
               settings and member invitations from v2 snapshots.
             </p>
 
             {isLoadingBackups ? (
-              <div className="py-8 text-center text-xs text-[var(--text-secondary)]">
+              <div className="py-6 text-center text-sm text-[var(--text-secondary)]">
                 Searching shared Drive folder for backup snapshots...
               </div>
             ) : backupFiles.length === 0 ? (
-              <div className="rounded-2xl bg-[var(--bg-container)] p-5 text-center text-xs text-[var(--text-secondary)]">
+              <div className="rounded-xl bg-[var(--bg-container)] p-4 text-center text-sm text-[var(--text-secondary)]">
                 No <code className="font-mono">tasks_backup_*.json</code> files
                 found in the selected Drive folder yet.
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                   {backupFiles.map((file) => {
                     const active = selectedBackupId === file.id;
@@ -1712,22 +1713,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         key={file.id}
                         type="button"
                         onClick={() => void handleSelectBackupFile(file.id)}
-                        className={`w-full text-left rounded-2xl border p-3 transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                        className={`w-full text-left rounded-xl border p-3 transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                           active
                             ? 'bg-[var(--accent-ochre-bg)] border-[var(--accent-terracotta)]'
                             : 'bg-[var(--bg-container)] border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          <div className="text-sm font-bold text-[var(--text-primary)] truncate">
                             {file.name}
                           </div>
-                          <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                          <div className="text-sm text-[var(--text-secondary)] tabular-nums">
                             Modified{' '}
                             {new Date(file.modifiedTime).toLocaleString()}
                           </div>
                         </div>
-                        <span className="text-xs font-bold text-[var(--accent-terracotta)] shrink-0">
+                        <span className="text-sm font-bold text-[var(--accent-terracotta)] shrink-0">
                           {active ? 'Selected' : 'Select'}
                         </span>
                       </button>
@@ -1736,7 +1737,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
 
                 {previewPayload && (
-                  <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 text-xs space-y-1">
+                  <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3 text-sm space-y-1">
                     <div className="font-bold text-[var(--text-primary)]">
                       Snapshot Preview
                       {previewPayload.household?.name
@@ -1755,18 +1756,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 )}
 
                 {restoreSummary && (
-                  <div className="rounded-2xl bg-[var(--accent-sage)]/15 border border-[var(--accent-sage)] p-3 text-xs font-bold text-[var(--accent-sage)]">
+                  <div className="rounded-xl bg-[var(--accent-sage)]/15 border border-[var(--accent-sage)] p-3 text-sm font-bold text-[var(--accent-sage)]">
                     {restoreSummary}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={() => setShowRestoreModal(false)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
               >
                 Close
               </button>
@@ -1778,7 +1779,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     onClick={() =>
                       void executeRestore(previewPayload, 'merge', 'drive')
                     }
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
                     {isRestoring
                       ? 'Restoring...'
@@ -1794,7 +1795,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           payload: previewPayload,
                         })
                       }
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--accent-terracotta)] text-xs font-bold text-[var(--accent-terracotta)] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-terracotta)] cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       Full Household Restore
                     </button>
@@ -1813,7 +1814,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-lg w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-xl space-y-4">
+          <div className="max-w-lg w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-display font-semibold text-[var(--text-primary)]">
                 Import Local JSON Backup
@@ -1830,7 +1831,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </button>
             </div>
 
-            <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 text-xs space-y-1.5">
+            <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 text-sm space-y-1">
               <div className="font-bold text-[var(--text-primary)]">
                 {localPayload.household?.name || 'Clay St Backup'} (v
                 {localPayload.version})
@@ -1851,19 +1852,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             {localRestoreSummary && (
-              <div className="rounded-2xl bg-[var(--accent-sage)]/15 border border-[var(--accent-sage)] p-3 text-xs font-bold text-[var(--accent-sage)]">
+              <div className="rounded-xl bg-[var(--accent-sage)]/15 border border-[var(--accent-sage)] p-3 text-sm font-bold text-[var(--accent-sage)]">
                 {localRestoreSummary}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={() => {
                   setLocalPayload(null);
                   setLocalRestoreSummary(null);
                 }}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
               >
                 Close
               </button>
@@ -1873,7 +1874,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onClick={() =>
                   void executeRestore(localPayload, 'merge', 'local')
                 }
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {isRestoring
                   ? 'Merging...'
@@ -1889,7 +1890,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       payload: localPayload,
                     })
                   }
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--accent-terracotta)] text-xs font-bold text-[var(--accent-terracotta)] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-terracotta)] cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   Full Household Restore
                 </button>

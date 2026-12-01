@@ -19,6 +19,10 @@
    - Every string field enforces `.size()`, every list enforces `.size() <= MAX` and element type checks, every single-document path variable enforces `isValidId()`, and immutable fields (`id`, `createdBy`, `createdByUid`, `createdAt`, `joinedAt`) cannot change on update.
 7. **Household Calendar Cache Isolation (`households/{householdId}/calendarCache/{eventId}`)**:
    - Cached Google Calendar events are strictly gated behind `isHouseholdMember(householdId)` for all reads and writes, enforce strict key/type/size validation via `isValidCalendarCacheEvent`, and forbid non-member reads or shadow field injection.
+8. **Private Task Zero-Trust Isolation (`userProfiles/{uid}/privateTasks/{taskId}`)**:
+   - Private tasks are stored in a split owner-only subcollection under `userProfiles/{uid}/privateTasks/{taskId}` so other household members (including household Admins) can never read, list, create, update, or delete them.
+   - `allow list` explicitly enforces `request.auth.uid == uid && existing().ownerUid == request.auth.uid` with zero `get()`/`exists()` calls, forcing client queries to filter by `ownerUid == request.auth.uid`.
+   - `isValidPrivateTask` enforces strict keys (`hasAll`/`hasOnly`), `ownerUid == request.auth.uid`, `isPrivate == true`, bounded sizes on all strings/lists, and immutable `id`, `ownerUid`, `householdId`, `isPrivate`, `createdBy`, and `createdAt` on updates.
 
 ## 2. The "Dirty Dozen" Payloads
 
@@ -34,3 +38,5 @@
 10. **Shadow Field Injection on Task Create**: Member creating task with `"isAdmin": true` -> `PERMISSION_DENIED`
 11. **Immutable Field Tampering on Task Update**: Member modifying `createdBy` or `createdAt` on an existing task -> `PERMISSION_DENIED`
 12. **Path ID Poisoning / Array Overflow / Outsider Calendar Cache Read**: Creating a task with `id: "bad$id"`, 101 items in `subtasks`, or outsider `u3` reading `households/h1/calendarCache/ev1` -> `PERMISSION_DENIED`
+13. **Cross-Member Private Task Read/List**: Household Admin `u1` attempting `get` or `list` on household member `u2`'s `userProfiles/u2/privateTasks/task_priv_1` -> `PERMISSION_DENIED`
+14. **Private Task OwnerUid Spoofing / Shadow Field**: User `u1` attempting to create a doc under `userProfiles/u1/privateTasks/task_priv_2` with `ownerUid: 'u2'`, `isPrivate: false`, or an undeclared shadow field -> `PERMISSION_DENIED`

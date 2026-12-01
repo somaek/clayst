@@ -35,16 +35,17 @@ import {
   generateInviteCode,
   generateSafeId,
   getAccessToken,
-  getTokenExpiresAtMs,
   googleSignIn,
   handleFirestoreError,
   initAuth,
+  isGisReady,
   isSilentRefreshConfigured,
   logout,
   OperationType,
+  preloadGisScript,
+  requestGisTokenSync,
   sanitizeCalendarCacheDocId,
   sanitizeTaskId,
-  trySilentWorkspaceTokenRefresh,
   VALIDATION_LIMITS,
 } from './firebase';
 import {
@@ -68,6 +69,7 @@ import {
   downloadBackupJsonFile,
   downloadDriveFile,
   getAssigneeDisplayLabel,
+  getCalendarEventById,
   parseCalendarDescription,
   runDriveBackup,
   shareHouseholdResourcesWithMember,
@@ -272,6 +274,7 @@ function ClayStWorkspace() {
   );
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [privateTasks, setPrivateTasks] = useState<HouseholdTask[]>([]);
 
   // Navigation tab
   const [activeTab, setActiveTab] = useState<NavTab>('tasks');
@@ -370,8 +373,15 @@ function ClayStWorkspace() {
     activeCalendarId,
   ]);
 
+  const allTasks = useMemo(
+    () => [...tasks, ...privateTasks],
+    [tasks, privateTasks]
+  );
+
   const tasksRef = useRef<HouseholdTask[]>([]);
   tasksRef.current = tasks;
+  const privateTasksRef = useRef<HouseholdTask[]>([]);
+  privateTasksRef.current = privateTasks;
   const cachedCalendarDocsRef = useRef<CachedCalendarDoc[]>([]);
   cachedCalendarDocsRef.current = cachedCalendarDocs;
   const settingsRef = useRef<HouseholdSettings>(householdSettings);
@@ -436,6 +446,7 @@ function ClayStWorkspace() {
         setHousehold(null);
         setMembers([]);
         setTasks([]);
+        setPrivateTasks([]);
         setCachedCalendarDocs([]);
         setLastCalendarSyncAt(null);
         setHouseholdInvites([]);
@@ -444,7 +455,6 @@ function ClayStWorkspace() {
         setBypassInviteChoice(false);
         setHoldOnboardingSummary(false);
         didInitialCalendarSyncRef.current = null;
-        didSilentRefreshAttemptRef.current = null;
       }
     });
     return () => unsub();
@@ -645,6 +655,7 @@ function ClayStWorkspace() {
       setMembersLoaded(false);
       setTasks([]);
       setTasksLoaded(false);
+      setPrivateTasks([]);
       setCachedCalendarDocs([]);
       setLastCalendarSyncAt(null);
       setHouseholdInvites([]);
@@ -715,6 +726,9 @@ function ClayStWorkspace() {
             attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
             calendarEventId: raw.calendarEventId || null,
             isCompleted: Boolean(raw.isCompleted),
+            isPrivate: false,
+            ownerUid: null,
+            householdId: hid,
             createdBy: raw.createdBy || '',
             createdAt: toDateOrNull(raw.createdAt) || new Date(),
             updatedAt: toDateOrNull(raw.updatedAt) || new Date(),
@@ -725,6 +739,45 @@ function ClayStWorkspace() {
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, tasksColPath);
+      }
+    );
+
+    const privateTasksColPath = `userProfiles/${user.uid}/privateTasks`;
+    const privateTasksQuery = query(
+      collection(db, 'userProfiles', user.uid, 'privateTasks'),
+      where('ownerUid', '==', user.uid)
+    );
+    const unsubPrivateTasks = onSnapshot(
+      privateTasksQuery,
+      (snap) => {
+        const loadedPrivate: HouseholdTask[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          if (raw.householdId && raw.householdId !== hid) continue;
+          loadedPrivate.push({
+            id: raw.id || d.id,
+            title: raw.title || 'Untitled Task',
+            description: raw.description || '',
+            nextStep: raw.nextStep || '',
+            assignee: raw.assignee || user.email?.toLowerCase() || '',
+            dueDate: toDateOrNull(raw.dueDate),
+            isAllDay: Boolean(raw.isAllDay),
+            subtasks: Array.isArray(raw.subtasks) ? raw.subtasks : [],
+            attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
+            calendarEventId: raw.calendarEventId || null,
+            isCompleted: Boolean(raw.isCompleted),
+            isPrivate: true,
+            ownerUid: raw.ownerUid || user.uid,
+            householdId: raw.householdId || hid,
+            createdBy: raw.createdBy || user.email?.toLowerCase() || '',
+            createdAt: toDateOrNull(raw.createdAt) || new Date(),
+            updatedAt: toDateOrNull(raw.updatedAt) || new Date(),
+          });
+        }
+        setPrivateTasks(loadedPrivate);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, privateTasksColPath);
       }
     );
 
@@ -763,6 +816,7 @@ function ClayStWorkspace() {
       unsubHousehold();
       unsubMembers();
       unsubTasks();
+      unsubPrivateTasks();
       unsubCalendarCache();
     };
   }, [authReady, user, activeHouseholdId]);
@@ -832,11 +886,19 @@ function ClayStWorkspace() {
   );
 
   // Unified Workspace Token Manager:
+  // Passively preload the GIS script (zero popups) when VITE_GOOGLE_OAUTH_CLIENT_ID is configured
+  useEffect(() => {
+    if (isSilentRefreshConfigured) {
+      void preloadGisScript();
+    }
+  }, []);
+
+  // Unified Workspace Token Manager (strictly click-synchronous before opening any popup):
   // 1) In-memory token (strictly non-persistent) ->
-  // 2) Silent GIS background refresh (if VITE_GOOGLE_OAUTH_CLIENT_ID is configured) ->
-  // 3) No-consent Firebase popup with login_hint (only forcing consent when explicitly requested)
+  // 2) If interactive: synchronous GIS prompt:'' refresh when ready (auto-closes without consent screen),
+  //    or synchronous no-consent Firebase Auth popup pre-filled with login_hint.
   const ensureWorkspaceToken = useCallback(
-    async (options?: {
+    (options?: {
       interactive?: boolean;
       forceConsent?: boolean;
     }): Promise<string | null> => {
@@ -847,89 +909,28 @@ function ClayStWorkspace() {
         const memToken = getAccessToken();
         if (memToken) {
           setAccessToken((prev) => (prev === memToken ? prev : memToken));
-          return memToken;
+          return Promise.resolve(memToken);
         }
+      }
 
-        if (isSilentRefreshConfigured) {
-          const silentToken = await trySilentWorkspaceTokenRefresh(
-            user?.email || null
-          );
-          if (silentToken) {
-            setAccessToken(silentToken);
+      if (!interactive) {
+        return Promise.resolve(null);
+      }
+
+      if (!forceConsent && isGisReady()) {
+        return requestGisTokenSync(user?.email || null).then((gisToken) => {
+          if (gisToken) {
+            setAccessToken(gisToken);
             setWorkspaceError(null);
-            return silentToken;
           }
-        }
+          return gisToken;
+        });
       }
 
-      if (interactive) {
-        return await handleGoogleSignIn({ forceConsent });
-      }
-
-      return null;
+      return handleGoogleSignIn({ forceConsent });
     },
     [user?.email, handleGoogleSignIn]
   );
-
-  // Silent background refresh on page reload when VITE_GOOGLE_OAUTH_CLIENT_ID is configured
-  const didSilentRefreshAttemptRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (
-      !authReady ||
-      !user ||
-      !activeHouseholdId ||
-      accessToken ||
-      !isSilentRefreshConfigured ||
-      holdOnboardingSummary
-    ) {
-      return;
-    }
-
-    if (didSilentRefreshAttemptRef.current === activeHouseholdId) {
-      return;
-    }
-    didSilentRefreshAttemptRef.current = activeHouseholdId;
-
-    let cancelled = false;
-    void trySilentWorkspaceTokenRefresh(user.email || null).then((token) => {
-      if (!cancelled && token) {
-        setAccessToken(token);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user, activeHouseholdId, accessToken, holdOnboardingSummary]);
-
-  // Proactive pre-expiry silent renewal so long-running tabs stay live without popups
-  useEffect(() => {
-    if (!accessToken || !isSilentRefreshConfigured || !user) {
-      return;
-    }
-
-    const expiresAt = getTokenExpiresAtMs();
-    const delayMs =
-      expiresAt !== null && expiresAt > 0
-        ? Math.max(30_000, expiresAt - Date.now() - 3 * 60 * 1000)
-        : 50 * 60 * 1000;
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void trySilentWorkspaceTokenRefresh(user.email || null).then(
-        (nextToken) => {
-          if (!cancelled && nextToken) {
-            setAccessToken(nextToken);
-          }
-        }
-      );
-    }, delayMs);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [accessToken, user]);
 
   // Complete User 1 Onboarding Wizard (atomic household + admin member + userProfile + initial invites + sharing)
   const handleCompleteOnboarding = async (
@@ -1039,17 +1040,17 @@ function ClayStWorkspace() {
       createdInvites.push({ id: invId, email: cleanEmail, role: inv.role });
     }
 
+    // Acquire Workspace token BEFORE awaiting Firestore commit so browser preserves the click gesture
+    const token = await ensureWorkspaceToken({
+      interactive: createdInvites.length > 0,
+      forceConsent: false,
+    });
+
     // Hold onboarding Step 4 summary visible before flipping activeHouseholdId
     setHoldOnboardingSummary(true);
     await batch.commit();
     setActiveHouseholdId(hid);
     clearUrlInviteParams();
-
-    // Auto-share Google Calendar & Drive folder for each invited member if token is present
-    const token = await ensureWorkspaceToken({
-      interactive: createdInvites.length > 0,
-      forceConsent: false,
-    });
 
     const shareOutcomes: WorkspaceShareOutcome[] = [];
     for (const inv of createdInvites) {
@@ -1229,6 +1230,12 @@ function ClayStWorkspace() {
     const invId = generateSafeId('inv');
     const invitePath = `householdInvites/${invId}`;
 
+    // Acquire Workspace token BEFORE awaiting Firestore write so browser preserves the click gesture
+    const token = await ensureWorkspaceToken({
+      interactive: true,
+      forceConsent: false,
+    });
+
     try {
       await setDoc(doc(db, 'householdInvites', invId), {
         id: invId,
@@ -1260,11 +1267,6 @@ function ClayStWorkspace() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, invitePath);
     }
-
-    const token = await ensureWorkspaceToken({
-      interactive: true,
-      forceConsent: false,
-    });
 
     let outcome: WorkspaceShareOutcome;
     if (token) {
@@ -1677,6 +1679,84 @@ function ClayStWorkspace() {
           }
         }
 
+        // Targeted two-way sync for linked Private Tasks on user's Primary Calendar
+        if (user?.uid) {
+          const linkedPrivateTasks = privateTasksRef.current.filter((t) =>
+            Boolean(t.calendarEventId)
+          );
+          for (const privTask of linkedPrivateTasks) {
+            if (!privTask.calendarEventId) continue;
+            const privDocPath = `userProfiles/${user.uid}/privateTasks/${privTask.id}`;
+            try {
+              const { event: primaryEv, deleted } = await getCalendarEventById(
+                token,
+                'primary',
+                privTask.calendarEventId
+              );
+              if (deleted) {
+                try {
+                  await updateDoc(
+                    doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
+                    {
+                      calendarEventId: null,
+                      updatedAt: Timestamp.now(),
+                    }
+                  );
+                } catch (err) {
+                  handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+                }
+              } else if (
+                primaryEv &&
+                primaryEv.updated.getTime() > privTask.updatedAt.getTime() + 5000
+              ) {
+                const parsedMeta = parseCalendarDescription(
+                  primaryEv.description,
+                  currentSettings,
+                  currentMembers
+                );
+                try {
+                  await updateDoc(
+                    doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
+                    {
+                      title: primaryEv.summary.slice(
+                        0,
+                        VALIDATION_LIMITS.MAX_TITLE_LENGTH
+                      ),
+                      description: parsedMeta.cleanDescription.slice(
+                        0,
+                        VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                      ),
+                      nextStep: (
+                        parsedMeta.nextStep ||
+                        privTask.nextStep ||
+                        ''
+                      ).slice(0, VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH),
+                      dueDate: Timestamp.fromDate(primaryEv.start),
+                      isAllDay: primaryEv.isAllDay,
+                      updatedAt: Timestamp.fromDate(primaryEv.updated),
+                    }
+                  );
+                } catch (err) {
+                  handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+                }
+              }
+            } catch (privCalErr) {
+              if (
+                privCalErr instanceof WorkspaceApiError &&
+                (privCalErr.info.reason === 'auth_expired' ||
+                  privCalErr.info.reason === 'insufficient_scopes')
+              ) {
+                throw privCalErr;
+              }
+              console.warn(
+                'Skipped targeted Primary Calendar check for private task:',
+                privTask.id,
+                privCalErr
+              );
+            }
+          }
+        }
+
         const nowSynced = new Date();
         setLastCalendarSyncAt(nowSynced);
         try {
@@ -1693,7 +1773,7 @@ function ClayStWorkspace() {
         setIsSyncingCalendar(false);
       }
     },
-    [ensureWorkspaceToken, captureWorkspaceError]
+    [ensureWorkspaceToken, captureWorkspaceError, user?.uid]
   );
 
   // Sync on launch once household, tasks, and access token are available
@@ -1819,16 +1899,26 @@ function ClayStWorkspace() {
     handleRunDriveBackup,
   ]);
 
-  // Create or Update Task + App -> Calendar Two-Way Sync
+  // Create or Update Task (Shared or Private) + App -> Calendar Two-Way Sync & Cross-Calendar Move
   const handleSaveTask = async (
     taskData: Omit<HouseholdTask, 'createdAt' | 'updatedAt'>,
     syncWithCalendar: boolean
   ) => {
     const hid = activeHouseholdIdRef.current;
-    if (!hid) return;
+    if (!hid || !user?.uid) return;
 
     const cleanId = sanitizeTaskId(taskData.id);
-    const existingTask = tasks.find((t) => t.id === cleanId);
+    const existingShared = tasks.find((t) => t.id === cleanId);
+    const existingPrivate = privateTasks.find((t) => t.id === cleanId);
+    const existingTask = existingShared || existingPrivate;
+    const wasPrivate = Boolean(existingPrivate);
+    const isNowPrivate = Boolean(taskData.isPrivate);
+    const privacyChanged = Boolean(existingTask && wasPrivate !== isNowPrivate);
+
+    const ownerEmail =
+      user.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL;
+    const effectiveAssignee = isNowPrivate ? ownerEmail : taskData.assignee;
+
     const nowDate = new Date();
     const wantsCalendarSync = Boolean(syncWithCalendar && taskData.dueDate);
     const wantsCalendarUnlink = Boolean(
@@ -1841,10 +1931,18 @@ function ClayStWorkspace() {
             forceConsent: false,
           })
         : null;
+
+    const sharedCalId = householdSettings.sharedCalendarId || 'primary';
+    const sourceCalId = wasPrivate ? 'primary' : sharedCalId;
+    const destCalId = isNowPrivate ? 'primary' : sharedCalId;
+    const isDistinctCal = sourceCalId !== destCalId;
+
     let nextCalendarEventId = taskData.calendarEventId;
     let calendarOutcome:
       | 'none'
       | 'synced'
+      | 'moved_to_primary'
+      | 'moved_to_shared'
       | 'removed'
       | 'skipped_no_token'
       | 'failed' = 'none';
@@ -1852,8 +1950,68 @@ function ClayStWorkspace() {
     const fullTaskForCalendar: HouseholdTask = {
       ...taskData,
       id: cleanId,
+      assignee: effectiveAssignee,
+      isPrivate: isNowPrivate,
+      ownerUid: isNowPrivate ? user.uid : null,
+      householdId: hid,
       createdAt: existingTask?.createdAt || nowDate,
       updatedAt: nowDate,
+    };
+
+    const writeSharedCalendarCache = async (
+      eventIdToCache: string,
+      dueDateVal: Date
+    ) => {
+      const cacheDocId = sanitizeCalendarCacheDocId(eventIdToCache);
+      const eventEndDate = taskData.isAllDay
+        ? new Date(
+            dueDateVal.getFullYear(),
+            dueDateVal.getMonth(),
+            dueDateVal.getDate() + 1,
+            17,
+            0,
+            0
+          )
+        : new Date(dueDateVal.getTime() + 60 * 60 * 1000);
+      try {
+        await setDoc(doc(db, 'households', hid, 'calendarCache', cacheDocId), {
+          id: cacheDocId,
+          googleEventId: eventIdToCache.slice(0, 256),
+          calendarId: sharedCalId.slice(0, 256),
+          summary: (taskData.title || '(Untitled Event)').slice(
+            0,
+            VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
+          ),
+          description: (taskData.description || '').slice(
+            0,
+            VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+          ),
+          start: Timestamp.fromDate(dueDateVal),
+          end: Timestamp.fromDate(eventEndDate),
+          isAllDay: Boolean(taskData.isAllDay),
+          htmlLink: null,
+          updated: Timestamp.fromDate(nowDate),
+          syncedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking cache write; next Sync Now will reconcile
+      }
+    };
+
+    const deleteSharedCalendarCache = async (eventIdToRemove: string) => {
+      try {
+        await deleteDoc(
+          doc(
+            db,
+            'households',
+            hid,
+            'calendarCache',
+            sanitizeCalendarCacheDocId(eventIdToRemove)
+          )
+        );
+      } catch {
+        // Non-blocking cache cleanup
+      }
     };
 
     if (wantsCalendarSync || wantsCalendarUnlink) {
@@ -1861,84 +2019,70 @@ function ClayStWorkspace() {
         calendarOutcome = 'skipped_no_token';
       } else {
         try {
-          const calId = householdSettings.sharedCalendarId || 'primary';
           if (wantsCalendarSync && taskData.dueDate) {
-            if (nextCalendarEventId) {
-              nextCalendarEventId = await updateCalendarEvent(
-                token,
-                calId,
-                nextCalendarEventId,
-                fullTaskForCalendar,
-                householdSettings,
-                members
-              );
-            } else {
+            if (privacyChanged && nextCalendarEventId && isDistinctCal) {
+              // Move across calendars safely via create-then-delete
+              const oldEventId = nextCalendarEventId;
               nextCalendarEventId = await createCalendarEvent(
                 token,
-                calId,
+                destCalId,
                 fullTaskForCalendar,
                 householdSettings,
                 members
               );
-            }
-            calendarOutcome = 'synced';
-
-            // Keep Firestore calendarCache immediately aligned with the newly synced event
-            if (nextCalendarEventId) {
-              const cacheDocId = sanitizeCalendarCacheDocId(nextCalendarEventId);
-              const eventEndDate = taskData.isAllDay
-                ? new Date(
-                    taskData.dueDate.getFullYear(),
-                    taskData.dueDate.getMonth(),
-                    taskData.dueDate.getDate() + 1,
-                    17,
-                    0,
-                    0
-                  )
-                : new Date(taskData.dueDate.getTime() + 60 * 60 * 1000);
               try {
-                await setDoc(
-                  doc(db, 'households', hid, 'calendarCache', cacheDocId),
-                  {
-                    id: cacheDocId,
-                    googleEventId: nextCalendarEventId.slice(0, 256),
-                    calendarId: calId.slice(0, 256),
-                    summary: (
-                      taskData.title || '(Untitled Event)'
-                    ).slice(0, VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH),
-                    description: (taskData.description || '').slice(
-                      0,
-                      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-                    ),
-                    start: Timestamp.fromDate(taskData.dueDate),
-                    end: Timestamp.fromDate(eventEndDate),
-                    isAllDay: Boolean(taskData.isAllDay),
-                    htmlLink: null,
-                    updated: Timestamp.fromDate(nowDate),
-                    syncedAt: serverTimestamp(),
-                  }
-                );
+                await deleteCalendarEvent(token, sourceCalId, oldEventId);
               } catch {
-                // Non-blocking cache write; next Sync Now will reconcile
+                // Old event may already have been deleted externally
+              }
+              if (!wasPrivate && isNowPrivate) {
+                await deleteSharedCalendarCache(oldEventId);
+                calendarOutcome = 'moved_to_primary';
+              } else {
+                if (nextCalendarEventId) {
+                  await writeSharedCalendarCache(
+                    nextCalendarEventId,
+                    taskData.dueDate
+                  );
+                }
+                calendarOutcome = 'moved_to_shared';
+              }
+            } else {
+              if (nextCalendarEventId) {
+                nextCalendarEventId = await updateCalendarEvent(
+                  token,
+                  destCalId,
+                  nextCalendarEventId,
+                  fullTaskForCalendar,
+                  householdSettings,
+                  members
+                );
+              } else {
+                nextCalendarEventId = await createCalendarEvent(
+                  token,
+                  destCalId,
+                  fullTaskForCalendar,
+                  householdSettings,
+                  members
+                );
+              }
+              calendarOutcome = 'synced';
+
+              // Only write shared household events into household calendarCache
+              if (!isNowPrivate && nextCalendarEventId) {
+                await writeSharedCalendarCache(
+                  nextCalendarEventId,
+                  taskData.dueDate
+                );
               }
             }
           } else if (wantsCalendarUnlink && nextCalendarEventId) {
             const removedCalEventId = nextCalendarEventId;
-            await deleteCalendarEvent(token, calId, removedCalEventId);
+            await deleteCalendarEvent(token, sourceCalId, removedCalEventId);
             nextCalendarEventId = null;
             calendarOutcome = 'removed';
-            try {
-              await deleteDoc(
-                doc(
-                  db,
-                  'households',
-                  hid,
-                  'calendarCache',
-                  sanitizeCalendarCacheDocId(removedCalEventId)
-                )
-              );
-            } catch {
-              // Non-blocking cache cleanup
+            if (!wasPrivate) {
+              await deleteSharedCalendarCache(removedCalEventId);
             }
           }
         } catch (calErr) {
@@ -1948,13 +2092,12 @@ function ClayStWorkspace() {
       }
     }
 
-    const taskDocPath = `households/${hid}/tasks/${cleanId}`;
     const nowTs = Timestamp.fromDate(nowDate);
     const createdTs = existingTask
       ? Timestamp.fromDate(existingTask.createdAt)
       : nowTs;
 
-    const firestorePayload = {
+    const sharedFirestorePayload = {
       id: cleanId,
       title: taskData.title.slice(0, VALIDATION_LIMITS.MAX_TITLE_LENGTH),
       description: (taskData.description || '').slice(
@@ -1965,7 +2108,7 @@ function ClayStWorkspace() {
         0,
         VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
       ),
-      assignee: taskData.assignee,
+      assignee: effectiveAssignee,
       dueDate: taskData.dueDate ? Timestamp.fromDate(taskData.dueDate) : null,
       isAllDay: Boolean(taskData.isAllDay),
       subtasks: taskData.subtasks.slice(0, VALIDATION_LIMITS.MAX_SUBTASKS),
@@ -1975,31 +2118,98 @@ function ClayStWorkspace() {
       ),
       calendarEventId: nextCalendarEventId || null,
       isCompleted: Boolean(taskData.isCompleted),
-      createdBy:
-        existingTask?.createdBy ||
-        user?.email?.toLowerCase() ||
-        BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
+      createdBy: existingTask?.createdBy || ownerEmail,
       createdAt: createdTs,
       updatedAt: nowTs,
     };
 
+    const privateFirestorePayload = {
+      ...sharedFirestorePayload,
+      ownerUid: user.uid,
+      householdId: hid,
+      isPrivate: true,
+    };
+
+    const targetDocPath = isNowPrivate
+      ? `userProfiles/${user.uid}/privateTasks/${cleanId}`
+      : `households/${hid}/tasks/${cleanId}`;
+
     try {
-      if (existingTask) {
-        const { id: _id, createdBy: _cb, createdAt: _ca, ...updateFields } =
-          firestorePayload;
-        await updateDoc(doc(db, 'households', hid, 'tasks', cleanId), updateFields);
+      if (privacyChanged) {
+        const batch = writeBatch(db);
+        const sharedRef = doc(db, 'households', hid, 'tasks', cleanId);
+        const privateRef = doc(
+          db,
+          'userProfiles',
+          user.uid,
+          'privateTasks',
+          cleanId
+        );
+        if (isNowPrivate) {
+          batch.set(privateRef, privateFirestorePayload);
+          batch.delete(sharedRef);
+        } else {
+          batch.set(sharedRef, sharedFirestorePayload);
+          batch.delete(privateRef);
+        }
+        await batch.commit();
+      } else if (isNowPrivate) {
+        const privateRef = doc(
+          db,
+          'userProfiles',
+          user.uid,
+          'privateTasks',
+          cleanId
+        );
+        if (existingPrivate) {
+          const {
+            id: _id,
+            ownerUid: _ou,
+            householdId: _hh,
+            isPrivate: _ip,
+            createdBy: _cb,
+            createdAt: _ca,
+            ...updateFields
+          } = privateFirestorePayload;
+          await updateDoc(privateRef, updateFields);
+        } else {
+          await setDoc(privateRef, privateFirestorePayload);
+        }
       } else {
-        await setDoc(doc(db, 'households', hid, 'tasks', cleanId), firestorePayload);
+        const sharedRef = doc(db, 'households', hid, 'tasks', cleanId);
+        if (existingShared) {
+          const { id: _id, createdBy: _cb, createdAt: _ca, ...updateFields } =
+            sharedFirestorePayload;
+          await updateDoc(sharedRef, updateFields);
+        } else {
+          await setDoc(sharedRef, sharedFirestorePayload);
+        }
       }
 
-      if (calendarOutcome === 'synced') {
-        showToast(
-          existingTask
-            ? 'Task updated & synced to shared Google Calendar.'
-            : 'Task added & synced to shared Google Calendar.'
-        );
+      if (calendarOutcome === 'moved_to_primary') {
+        showToast('Task made private & event moved to your Primary Calendar.');
+      } else if (calendarOutcome === 'moved_to_shared') {
+        showToast('Task made shared & event moved to shared Google Calendar.');
+      } else if (calendarOutcome === 'synced') {
+        if (isNowPrivate) {
+          showToast(
+            existingTask
+              ? 'Private task updated & synced to your Primary Calendar.'
+              : 'Private task added & synced to your Primary Calendar.'
+          );
+        } else {
+          showToast(
+            existingTask
+              ? 'Task updated & synced to shared Google Calendar.'
+              : 'Task added & synced to shared Google Calendar.'
+          );
+        }
       } else if (calendarOutcome === 'removed') {
-        showToast('Task updated & removed from shared Google Calendar.');
+        showToast(
+          wasPrivate
+            ? 'Task updated & removed from your Primary Calendar.'
+            : 'Task updated & removed from shared Google Calendar.'
+        );
       } else if (calendarOutcome === 'skipped_no_token') {
         showToast(
           'Saved in Clay St only — Google session was not resumed for Calendar sync.',
@@ -2010,6 +2220,14 @@ function ClayStWorkspace() {
           'Saved in Clay St, but Google Calendar sync failed — see details above.',
           { durationMs: 5500 }
         );
+      } else if (privacyChanged) {
+        showToast(
+          isNowPrivate
+            ? 'Task moved to your Private tasks.'
+            : 'Task shared with your household.'
+        );
+      } else if (isNowPrivate) {
+        showToast(existingTask ? 'Private task updated.' : 'Private task added.');
       } else {
         showToast(existingTask ? 'Task updated.' : 'New task added.');
       }
@@ -2017,15 +2235,31 @@ function ClayStWorkspace() {
       handleFirestoreError(
         err,
         existingTask ? OperationType.UPDATE : OperationType.CREATE,
-        taskDocPath
+        targetDocPath
       );
     }
   };
 
-  // Toggle task completion inline
+  // Toggle task completion inline (shared or private)
   const handleToggleTaskComplete = async (task: HouseholdTask) => {
     const hid = activeHouseholdIdRef.current;
     if (!hid) return;
+    if (task.isPrivate && user?.uid) {
+      const privDocPath = `userProfiles/${user.uid}/privateTasks/${task.id}`;
+      try {
+        await updateDoc(
+          doc(db, 'userProfiles', user.uid, 'privateTasks', task.id),
+          {
+            isCompleted: !task.isCompleted,
+            updatedAt: Timestamp.now(),
+          }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+      }
+      return;
+    }
+
     const taskDocPath = `households/${hid}/tasks/${task.id}`;
     try {
       await updateDoc(doc(db, 'households', hid, 'tasks', task.id), {
@@ -2135,7 +2369,7 @@ function ClayStWorkspace() {
     }
   };
 
-  // Delete Task + Linked Google Calendar Event
+  // Delete Task (Shared or Private) + Linked Google Calendar Event
   const handleDeleteTask = async (
     task: HouseholdTask,
     removeCalendarEvent: boolean
@@ -2149,29 +2383,43 @@ function ClayStWorkspace() {
         forceConsent: false,
       });
       if (token) {
+        const targetCalId = task.isPrivate
+          ? 'primary'
+          : householdSettings.sharedCalendarId || 'primary';
         try {
-          await deleteCalendarEvent(
-            token,
-            householdSettings.sharedCalendarId || 'primary',
-            task.calendarEventId
-          );
-          try {
-            await deleteDoc(
-              doc(
-                db,
-                'households',
-                hid,
-                'calendarCache',
-                sanitizeCalendarCacheDocId(task.calendarEventId)
-              )
-            );
-          } catch {
-            // Non-blocking cache cleanup
+          await deleteCalendarEvent(token, targetCalId, task.calendarEventId);
+          if (!task.isPrivate) {
+            try {
+              await deleteDoc(
+                doc(
+                  db,
+                  'households',
+                  hid,
+                  'calendarCache',
+                  sanitizeCalendarCacheDocId(task.calendarEventId)
+                )
+              );
+            } catch {
+              // Non-blocking cache cleanup
+            }
           }
         } catch (calErr) {
           captureWorkspaceError(calErr);
         }
       }
+    }
+
+    if (task.isPrivate && user?.uid) {
+      const privDocPath = `userProfiles/${user.uid}/privateTasks/${task.id}`;
+      try {
+        await deleteDoc(
+          doc(db, 'userProfiles', user.uid, 'privateTasks', task.id)
+        );
+        showToast(`Deleted private task "${task.title}".`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, privDocPath);
+      }
+      return;
     }
 
     const taskDocPath = `households/${hid}/tasks/${task.id}`;
@@ -2235,9 +2483,10 @@ function ClayStWorkspace() {
     }
   };
 
-  // Upload file attachment directly to sharedDriveFolderId via multipart/related
+  // Upload file attachment to personal My Drive (when private) or sharedDriveFolderId (when shared)
   const handleUploadAttachment = async (
-    file: File
+    file: File,
+    isPrivate = false
   ): Promise<TaskAttachment> => {
     const token = await ensureWorkspaceToken({
       interactive: true,
@@ -2248,13 +2497,20 @@ function ClayStWorkspace() {
     }
 
     try {
+      const targetFolderId = isPrivate
+        ? ''
+        : householdSettings.sharedDriveFolderId;
       const uploaded = await uploadFileMultipartToDrive(
         token,
-        householdSettings.sharedDriveFolderId,
+        targetFolderId,
         file,
         user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
       );
-      showToast(`Uploaded "${file.name}" to shared Drive folder.`);
+      showToast(
+        isPrivate
+          ? `Uploaded "${file.name}" to your personal Google Drive.`
+          : `Uploaded "${file.name}" to shared Drive folder.`
+      );
       return uploaded;
     } catch (err) {
       captureWorkspaceError(err);
@@ -2479,6 +2735,9 @@ function ClayStWorkspace() {
       attachments: [],
       calendarEventId: null,
       isCompleted: false,
+      isPrivate: false,
+      ownerUid: null,
+      householdId: activeHouseholdId || undefined,
       createdBy: user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -2520,25 +2779,25 @@ function ClayStWorkspace() {
   if (!user) {
     const hasInviteLink = Boolean(urlInviteParams.token || urlInviteParams.householdId);
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-8 sm:p-10 text-center shadow-sm">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-4">
+        <div className="max-w-md w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 sm:p-7 text-center shadow-sm">
           <img
             src="/assets/aistudio/image_04dd6c6e.png"
             alt="Clay St kitten logo with checklist"
             referrerPolicy="no-referrer"
-            className="w-32 h-32 rounded-3xl mx-auto mb-5 object-cover shadow-xs"
+            className="w-28 h-28 rounded-2xl mx-auto mb-4 object-cover shadow-xs"
           />
           <h1 className="text-3xl font-display font-bold text-[var(--text-primary)]">
             {hasInviteLink ? 'You’re Invited to Clay St' : 'Clay St'}
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-2 mb-7 leading-relaxed">
+          <p className="text-[15px] text-[var(--text-secondary)] mt-2 mb-5 leading-snug">
             {hasInviteLink
               ? 'Sign in with your invited Google account to join your shared household tasks, Google Calendar, and Drive folder.'
               : 'A calm shared household hub for spouses and families. Coordinate immediate next steps, shared Google Calendar dates, and Google Drive files together.'}
           </p>
 
           {loginError && (
-            <div className="mb-4 rounded-2xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-xs font-semibold text-[#B93829] dark:text-[#F3A78C]">
+            <div className="mb-3.5 rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-sm font-semibold text-[#B93829] dark:text-[#F3A78C]">
               {loginError}
             </div>
           )}
@@ -2583,7 +2842,7 @@ function ClayStWorkspace() {
             </div>
           </button>
 
-          <p className="text-xs text-[var(--text-muted)] mt-5">
+          <p className="text-sm text-[var(--text-muted)] mt-4 leading-snug">
             {hasInviteLink
               ? 'Your invitation matches automatically by verified Google email.'
               : 'New users start as User 1 to set up a shared household or auto-join via invitation.'}
@@ -2596,15 +2855,15 @@ function ClayStWorkspace() {
   // Unverified Google Email Guard
   if (!user.email || !user.emailVerified) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-8 text-center shadow-sm">
-          <div className="w-12 h-12 rounded-2xl bg-[var(--bg-container)] flex items-center justify-center text-[var(--accent-terracotta)] mx-auto mb-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-4">
+        <div className="max-w-md w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center shadow-sm">
+          <div className="w-11 h-11 rounded-xl bg-[var(--bg-container)] flex items-center justify-center text-[var(--accent-terracotta)] mx-auto mb-3">
             <ShieldAlert className="w-6 h-6" />
           </div>
           <h1 className="text-2xl font-display font-semibold text-[var(--text-primary)]">
             Verified Google Email Required
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-2 mb-6 leading-relaxed">
+          <p className="text-[15px] text-[var(--text-secondary)] mt-2 mb-5 leading-snug">
             Signed in as <span className="font-bold">{user.email}</span>. Please
             sign in with a verified Google email address to access or create a
             household.
@@ -2612,7 +2871,7 @@ function ClayStWorkspace() {
           <button
             type="button"
             onClick={() => void logout()}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             Sign Out &amp; Switch Account
@@ -2745,28 +3004,28 @@ function ClayStWorkspace() {
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col md:flex-row">
       {/* Desktop / Tablet Left Navigation Rail */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[var(--bg-card)] border-r border-[var(--border-subtle)] p-5 justify-between z-20">
-        <div className="space-y-6">
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[var(--bg-card)] border-r border-[var(--border-subtle)] p-4 justify-between z-20">
+        <div className="space-y-4">
           {/* Brand Lockup */}
-          <div className="flex items-center gap-3 px-2">
+          <div className="flex items-center gap-2.5 px-1.5">
             <img
               src="/assets/aistudio/image_04dd6c6e.png"
               alt="Clay St logo"
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-subtle)] shrink-0"
+              className="w-10 h-10 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
             />
             <div className="min-w-0">
               <div className="text-xl font-display font-bold tracking-tight text-[var(--text-primary)] leading-tight whitespace-nowrap">
                 Clay St
               </div>
-              <div className="text-[11px] font-semibold text-[var(--text-muted)] truncate">
+              <div className="text-sm font-semibold text-[var(--text-muted)] truncate leading-tight">
                 {household.name}
               </div>
             </div>
           </div>
 
           {/* Primary Navigation Links */}
-          <nav className="space-y-1.5" aria-label="Main navigation">
+          <nav className="space-y-1" aria-label="Main navigation">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -2775,19 +3034,19 @@ function ClayStWorkspace() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`w-full min-h-[46px] px-4 py-2.5 rounded-2xl text-sm font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-[15px] font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[var(--accent-terracotta)] text-white dark:text-[#181412]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-container)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-3">
+                  <span className="inline-flex items-center gap-2.5">
                     <Icon className="w-4 h-4" />
                     {item.label}
                   </span>
                   {typeof item.badge === 'number' && (
                     <span
-                      className={`px-2 py-0.5 rounded-lg text-xs font-bold tabular-nums ${
+                      className={`px-2 py-0.5 rounded-lg text-sm leading-none font-bold tabular-nums ${
                         active
                           ? 'bg-white/20 text-white dark:text-[#181412]'
                           : 'bg-[var(--bg-container)] text-[var(--accent-terracotta)]'
@@ -2803,17 +3062,17 @@ function ClayStWorkspace() {
         </div>
 
         {/* Bottom Member Account Summary */}
-        <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5">
+        <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[var(--bg-card)] flex items-center justify-center font-display font-bold text-xs text-[var(--accent-terracotta)] shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--bg-card)] flex items-center justify-center font-display font-bold text-sm text-[var(--accent-terracotta)] shrink-0">
               {mySidebarName[0].toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+              <div className="text-sm font-bold text-[var(--text-primary)] truncate leading-tight">
                 {mySidebarName} ·{' '}
                 {currentMemberRole === 'admin' ? 'Admin' : 'Member'}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)] truncate">
+              <div className="text-sm text-[var(--text-muted)] truncate leading-tight mt-0.5">
                 {accessToken ? 'Google sync live' : 'Synced · Cached'}
               </div>
             </div>
@@ -2824,7 +3083,7 @@ function ClayStWorkspace() {
       {/* Main Content Area */}
       <div className="flex-1 md:pl-64 flex flex-col min-h-screen">
         {/* Top App Header (3-Zone Top Bar Contract) */}
-        <header className="sticky top-0 z-20 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] px-5 sm:px-8 h-14 flex items-center justify-between gap-8">
+        <header className="sticky top-0 z-20 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Title */}
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <img
@@ -2843,7 +3102,7 @@ function ClayStWorkspace() {
           </div>
 
           {/* Zone 2: Concise Single-Line Links */}
-          <nav className="hidden lg:flex items-center gap-6 text-xs font-bold text-[var(--text-secondary)]">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-bold text-[var(--text-secondary)]">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -2861,15 +3120,15 @@ function ClayStWorkspace() {
           </nav>
 
           {/* Zone 3: 1 Primary Contextual Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               disabled={isSyncingCalendar}
               onClick={() => void performCalendarSync()}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-[var(--accent-terracotta)] ${
+                className={`w-4 h-4 text-[var(--accent-terracotta)] ${
                   isSyncingCalendar ? 'animate-spin' : ''
                 }`}
               />
@@ -2879,7 +3138,7 @@ function ClayStWorkspace() {
         </header>
 
         {/* Main Viewport Container */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 py-6">
+        <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4">
           {/* Subtle Offline Connectivity Banner */}
           <OfflineIndicator />
 
@@ -2910,7 +3169,7 @@ function ClayStWorkspace() {
           {/* Active Tab Content */}
           {activeTab === 'tasks' && (
             <TasksTab
-              tasks={tasks}
+              tasks={allTasks}
               settings={householdSettings}
               members={members}
               currentUserEmail={user.email.toLowerCase()}
@@ -2923,7 +3182,7 @@ function ClayStWorkspace() {
 
           {activeTab === 'schedule' && (
             <ScheduleTab
-              tasks={tasks}
+              tasks={allTasks}
               calendarEvents={calendarEvents}
               settings={householdSettings}
               members={members}
@@ -3000,12 +3259,12 @@ function ClayStWorkspace() {
               <div className="relative">
                 <Icon className="w-5 h-5" />
                 {typeof item.badge === 'number' && (
-                  <span className="absolute -top-1.5 -right-3 px-1.5 py-0.2 rounded-full bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[10px] font-bold tabular-nums">
+                  <span className="absolute -top-1.5 -right-3.5 px-1.5 py-0.5 rounded-full bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm leading-none font-bold tabular-nums">
                     {item.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[11px] mt-0.5 whitespace-nowrap">
+              <span className="text-sm leading-tight mt-0.5 whitespace-nowrap">
                 {item.label}
               </span>
             </button>
@@ -3055,7 +3314,7 @@ function ClayStWorkspace() {
       {toast && (
         <div
           role="status"
-          className="fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--text-primary)] text-[var(--bg-card)] px-4 py-2.5 text-xs font-bold shadow-lg flex items-center gap-3"
+          className="fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 max-w-[calc(100vw-2rem)] rounded-xl bg-[var(--text-primary)] text-[var(--bg-card)] px-4 py-2.5 text-sm font-bold shadow-lg flex items-center gap-3"
         >
           <CheckCircle2 className="w-4 h-4 text-[var(--accent-sage)] shrink-0" />
           <span className="truncate">{toast.message}</span>
@@ -3071,7 +3330,7 @@ function ClayStWorkspace() {
                 }
                 action?.();
               }}
-              className="min-h-[32px] px-3 py-1 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
               {toast.actionLabel}
             </button>

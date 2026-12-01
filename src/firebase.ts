@@ -148,13 +148,19 @@ export const initAuth = (
   });
 };
 
-// Optional Google Identity Services (GIS) dynamic script loader for silent background token refresh
+// Optional Google Identity Services (GIS) passive script preloader + synchronous click-time token client
 let gisLoadPromise: Promise<boolean> | null = null;
-let inflightSilentRefresh: Promise<string | null> | null = null;
+let gisDisabledForSession = false;
 
-function loadGisScript(): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if ((window as any).google?.accounts?.oauth2) {
+/**
+ * Passively preloads the GIS script tag without opening any popup.
+ * Safe to call inside `useEffect` on mount.
+ */
+export function preloadGisScript(): Promise<boolean> {
+  if (!GOOGLE_OAUTH_CLIENT_ID || typeof window === 'undefined') {
+    return Promise.resolve(false);
+  }
+  if ((window as any).google?.accounts?.oauth2?.initTokenClient) {
     return Promise.resolve(true);
   }
   if (gisLoadPromise) return gisLoadPromise;
@@ -165,7 +171,7 @@ function loadGisScript(): Promise<boolean> {
     );
     if (existing) {
       existing.addEventListener('load', () =>
-        resolve(Boolean((window as any).google?.accounts?.oauth2))
+        resolve(Boolean((window as any).google?.accounts?.oauth2?.initTokenClient))
       );
       existing.addEventListener('error', () => resolve(false));
       return;
@@ -176,7 +182,7 @@ function loadGisScript(): Promise<boolean> {
     script.async = true;
     script.defer = true;
     script.onload = () =>
-      resolve(Boolean((window as any).google?.accounts?.oauth2));
+      resolve(Boolean((window as any).google?.accounts?.oauth2?.initTokenClient));
     script.onerror = () => resolve(false);
     document.head.appendChild(script);
   });
@@ -184,72 +190,72 @@ function loadGisScript(): Promise<boolean> {
   return gisLoadPromise;
 }
 
+export function isGisReady(): boolean {
+  return Boolean(
+    GOOGLE_OAUTH_CLIENT_ID &&
+      !gisDisabledForSession &&
+      typeof window !== 'undefined' &&
+      (window as any).google?.accounts?.oauth2?.initTokenClient
+  );
+}
+
 /**
- * Attempts a silent, zero-popup Google Workspace access token refresh via GIS (`prompt: ''`).
- * Only runs when `VITE_GOOGLE_OAUTH_CLIENT_ID` is configured (e.g., on Vercel).
- * Returns the fresh in-memory access token or `null` if user interaction is required.
+ * Synchronously invokes GIS `requestAccessToken({ prompt: '' })` inside an active user click handler.
+ * IMPORTANT: Must NEVER be called from `useEffect`, `setTimeout`, or after an `await` — GIS always
+ * uses a brief popup (`display=popup`), which browsers block unless triggered synchronously by a click.
  */
-export const trySilentWorkspaceTokenRefresh = async (
+export function requestGisTokenSync(
   emailHint?: string | null
-): Promise<string | null> => {
-  if (!GOOGLE_OAUTH_CLIENT_ID) return null;
-  if (inflightSilentRefresh) return inflightSilentRefresh;
+): Promise<string | null> {
+  if (!isGisReady()) {
+    return Promise.resolve(null);
+  }
 
-  inflightSilentRefresh = (async () => {
+  const oauth2 = (window as any).google?.accounts?.oauth2;
+  const hint = emailHint || auth.currentUser?.email || undefined;
+
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 12000);
+
     try {
-      const loaded = await loadGisScript();
-      const oauth2 = (window as any).google?.accounts?.oauth2;
-      if (!loaded || !oauth2?.initTokenClient) {
-        return null;
-      }
-
-      const hint = emailHint || auth.currentUser?.email || undefined;
-
-      return await new Promise<string | null>((resolve) => {
-        let settled = false;
-        const finish = (val: string | null) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(val);
-        };
-
-        const timer = window.setTimeout(() => finish(null), 5000);
-
-        try {
-          const client = oauth2.initTokenClient({
-            client_id: GOOGLE_OAUTH_CLIENT_ID,
-            scope: SCOPES.join(' '),
-            hint,
-            prompt: '',
-            callback: (resp: any) => {
-              if (resp && resp.access_token && !resp.error) {
-                const expSec = Number(resp.expires_in) || 3300;
-                setInMemoryAccessToken(resp.access_token, expSec);
-                finish(resp.access_token);
-              } else {
-                finish(null);
-              }
-            },
-            error_callback: () => {
-              finish(null);
-            },
-          });
-
-          client.requestAccessToken({ prompt: '' });
-        } catch {
+      const client = oauth2.initTokenClient({
+        client_id: GOOGLE_OAUTH_CLIENT_ID,
+        scope: SCOPES.join(' '),
+        hint,
+        prompt: '',
+        callback: (resp: any) => {
+          if (resp && resp.access_token && !resp.error) {
+            const expSec = Number(resp.expires_in) || 3300;
+            setInMemoryAccessToken(resp.access_token, expSec);
+            finish(resp.access_token);
+          } else {
+            finish(null);
+          }
+        },
+        error_callback: (err: any) => {
+          if (err?.type === 'popup_failed_to_open' || err?.type === 'unknown') {
+            gisDisabledForSession = true;
+          }
           finish(null);
-        }
+        },
       });
-    } catch {
-      return null;
-    } finally {
-      inflightSilentRefresh = null;
-    }
-  })();
 
-  return inflightSilentRefresh;
-};
+      // Invoked synchronously on the caller's user-gesture call stack
+      client.requestAccessToken({ prompt: '' });
+    } catch {
+      gisDisabledForSession = true;
+      finish(null);
+    }
+  });
+}
 
 export const googleSignIn = async (
   options?: GoogleSignInOptions

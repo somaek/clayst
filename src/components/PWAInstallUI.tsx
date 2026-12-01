@@ -27,22 +27,22 @@ const IOSInstallModal: React.FC<IOSInstallModalProps> = ({
       aria-modal="true"
       aria-labelledby="ios-install-title"
     >
-      <div className="max-w-sm w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-xl space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
+      <div className="max-w-sm w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-xl space-y-4">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
             <img
               src="/pwa-192x192.png"
               alt="Clay St app icon"
-              className="w-11 h-11 rounded-2xl border border-[var(--border-subtle)] shrink-0"
+              className="w-10 h-10 rounded-xl border border-[var(--border-subtle)] shrink-0"
             />
             <div>
               <h3
                 id="ios-install-title"
-                className="text-base font-display font-semibold text-[var(--text-primary)]"
+                className="text-lg font-display font-semibold text-[var(--text-primary)] leading-tight"
               >
                 Install Clay St
               </h3>
-              <p className="text-xs text-[var(--text-secondary)]">
+              <p className="text-sm text-[var(--text-secondary)]">
                 Add to your iPhone or iPad Home Screen
               </p>
             </div>
@@ -57,37 +57,37 @@ const IOSInstallModal: React.FC<IOSInstallModalProps> = ({
           </button>
         </div>
 
-        <ol className="space-y-3 text-xs text-[var(--text-primary)]">
-          <li className="flex items-start gap-3 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3">
-            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold flex items-center justify-center shrink-0">
+        <ol className="space-y-2 text-[15px] text-[var(--text-primary)]">
+          <li className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-2.5">
+            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold text-sm flex items-center justify-center shrink-0 mt-0.5">
               1
             </span>
-            <span className="leading-relaxed">
+            <span className="leading-snug">
               Tap the{' '}
               <span className="inline-flex items-center gap-1 font-bold text-[var(--accent-terracotta)]">
-                <Share className="w-3.5 h-3.5 inline" /> Share
+                <Share className="w-4 h-4 inline" /> Share
               </span>{' '}
               button in Safari&apos;s toolbar.
             </span>
           </li>
-          <li className="flex items-start gap-3 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3">
-            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold flex items-center justify-center shrink-0">
+          <li className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-2.5">
+            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold text-sm flex items-center justify-center shrink-0 mt-0.5">
               2
             </span>
-            <span className="leading-relaxed">
+            <span className="leading-snug">
               Scroll down and tap{' '}
               <span className="inline-flex items-center gap-1 font-bold text-[var(--text-primary)]">
-                <PlusSquare className="w-3.5 h-3.5 inline text-[var(--accent-sage)]" />{' '}
+                <PlusSquare className="w-4 h-4 inline text-[var(--accent-sage)]" />{' '}
                 Add to Home Screen
               </span>
               .
             </span>
           </li>
-          <li className="flex items-start gap-3 rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3">
-            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold flex items-center justify-center shrink-0">
+          <li className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-2.5">
+            <span className="w-6 h-6 rounded-lg bg-[var(--bg-card)] text-[var(--accent-terracotta)] font-display font-bold text-sm flex items-center justify-center shrink-0 mt-0.5">
               3
             </span>
-            <span className="leading-relaxed">
+            <span className="leading-snug">
               Tap <strong className="font-bold">Add</strong> in the top-right
               corner to launch Clay St like a native app.
             </span>
@@ -97,7 +97,7 @@ const IOSInstallModal: React.FC<IOSInstallModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold hover:opacity-95 transition-opacity cursor-pointer"
+          className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold hover:opacity-95 transition-opacity cursor-pointer"
         >
           Got it
         </button>
@@ -133,7 +133,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
 
   return (
     <>
-      <div className="md:hidden mb-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3.5 py-2.5 shadow-xs flex items-center justify-between gap-2.5">
+      <div className="md:hidden mb-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 shadow-xs flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/pwa-192x192.png"
@@ -141,11 +141,11 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
             className="w-9 h-9 rounded-xl border border-[var(--border-subtle)] shrink-0"
           />
           <div className="min-w-0">
-            <div className="text-xs font-display font-bold text-[var(--text-primary)] truncate">
+            <div className="text-[15px] font-display font-bold text-[var(--text-primary)] truncate leading-tight">
               Install Clay St
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)] truncate">
-              Add to Home Screen for quick access
+            <div className="text-sm text-[var(--text-secondary)] truncate leading-tight">
+              Add to Home Screen
             </div>
           </div>
         </div>
@@ -154,9 +154,9 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
           <button
             type="button"
             onClick={() => void handleInstallClick()}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-4 h-4" />
             Install
           </button>
           <button
@@ -202,39 +202,39 @@ export const PWAInstallCard: React.FC<PWAInstallCardProps> = ({
 
   return (
     <>
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
             <img
               src="/pwa-192x192.png"
               alt="Clay St app icon"
-              className="w-12 h-12 rounded-2xl border border-[var(--border-subtle)] shrink-0"
+              className="w-11 h-11 rounded-xl border border-[var(--border-subtle)] shrink-0"
             />
             <div>
               <div className="flex items-center gap-2">
                 <Smartphone className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
-                <h2 className="text-base font-display font-semibold text-[var(--text-primary)]">
+                <h2 className="text-lg font-display font-semibold text-[var(--text-primary)] leading-tight">
                   Install Clay St App
                 </h2>
               </div>
               {pwa.isInstalled ? (
-                <p className="text-xs text-[var(--accent-sage)] font-bold mt-1 inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <p className="text-sm text-[var(--accent-sage)] font-bold mt-1 inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
                   Installed and running in standalone app mode on this device.
                 </p>
               ) : pwa.canInstall ? (
-                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                   Install Clay St to your home screen for one-tap access, a
                   full-screen warm cream window, and seamless offline task
                   syncing.
                 </p>
               ) : pwa.isIOS ? (
-                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                   Add Clay St to your iPhone or iPad home screen from Safari for
                   a full-screen app experience and offline task access.
                 </p>
               ) : (
-                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                   Open Clay St in mobile Chrome or Safari and use your browser
                   menu (<strong className="font-semibold">Install app</strong>{' '}
                   or <strong className="font-semibold">Add to Home screen</strong>
@@ -248,7 +248,7 @@ export const PWAInstallCard: React.FC<PWAInstallCardProps> = ({
             <button
               type="button"
               onClick={() => void handleInstallClick()}
-              className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
               <Download className="w-4 h-4" />
               {pwa.isIOS ? 'How to Install' : 'Install Clay St'}

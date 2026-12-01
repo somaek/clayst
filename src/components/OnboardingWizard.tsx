@@ -468,7 +468,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
       {/* Compact Header */}
-      <header className="sticky top-0 z-20 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-20 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img
             src="/assets/aistudio/image_04dd6c6e.png"
@@ -481,31 +481,31 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden sm:inline text-xs text-[var(--text-secondary)] truncate max-w-[220px]">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="hidden sm:inline text-sm text-[var(--text-secondary)] truncate max-w-[240px]">
             {user.email}
           </span>
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 hover:border-[var(--accent-terracotta)] transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 hover:border-[var(--accent-terracotta)] transition-colors cursor-pointer whitespace-nowrap"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-4 h-4" />
             Sign Out
           </button>
         </div>
       </header>
 
       {/* Main 2-Column Desktop / Single-Column Mobile Layout */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 lg:py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 lg:py-7">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Rail: Welcome & Step Progress */}
-          <aside className="lg:col-span-4 space-y-6">
+          <aside className="lg:col-span-4 space-y-4">
             <div>
               <h1 className="text-2xl sm:text-3xl font-display font-bold text-[var(--text-primary)] leading-tight">
                 Set up your household
               </h1>
-              <p className="text-sm text-[var(--text-secondary)] mt-2 leading-relaxed">
+              <p className="text-[15px] text-[var(--text-secondary)] mt-1.5 leading-snug">
                 You&apos;re starting as User 1 (Admin). Connect a shared Google
                 Calendar and Drive folder, then invite your spouse and any
                 additional household members.
@@ -513,21 +513,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
 
             {/* Clean Step List */}
-            <ol className="space-y-2.5">
+            <ol className="space-y-2">
               {stepsMeta.map((item) => {
                 const isActive = step === item.num;
                 const isDone = step > item.num;
                 return (
                   <li
                     key={item.num}
-                    className={`rounded-2xl border p-3.5 transition-colors flex items-start gap-3 ${
+                    className={`rounded-2xl border p-3 transition-colors flex items-start gap-2.5 ${
                       isActive
                         ? 'bg-[var(--bg-card)] border-[var(--accent-terracotta)]'
                         : 'bg-[var(--bg-container)]/60 border-[var(--border-subtle)]'
                     }`}
                   >
                     <div
-                      className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-bold tabular-nums shrink-0 mt-0.5 ${
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center text-sm font-bold tabular-nums shrink-0 mt-0.5 ${
                         isDone
                           ? 'bg-[var(--accent-sage)] text-white dark:text-[#181412]'
                           : isActive
@@ -538,10 +538,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       {isDone ? <Check className="w-4 h-4" /> : item.num}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-sm font-display font-semibold text-[var(--text-primary)]">
+                      <div className="text-[15px] font-display font-semibold text-[var(--text-primary)]">
                         {item.title}
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)]">
+                      <div className="text-sm text-[var(--text-secondary)]">
                         {item.subtitle}
                       </div>
                     </div>
@@ -552,11 +552,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             {/* Optional Restore from JSON Backup during initial Vercel migration */}
             {step < 4 && (
-              <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-2.5">
-                <div className="text-xs font-bold text-[var(--text-primary)]">
+              <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3.5 space-y-2">
+                <div className="text-sm font-bold text-[var(--text-primary)]">
                   Migrating from another instance?
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-sm text-[var(--text-secondary)] leading-snug">
                   Import a Clay St <code className="font-mono">.json</code>{' '}
                   backup file to prefill your household settings, members, and
                   tasks.
@@ -571,20 +571,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <button
                   type="button"
                   onClick={() => jsonFileInputRef.current?.click()}
-                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[var(--accent-terracotta)]" />
+                  <Upload className="w-4 h-4 text-[var(--accent-terracotta)]" />
                   {importedBackup
                     ? `Loaded: ${importedBackup.tasks.length} tasks`
                     : 'Import .json Backup'}
                 </button>
                 {importedBackup && (
-                  <div className="text-[11px] text-[var(--accent-sage)] font-semibold">
+                  <div className="text-sm text-[var(--accent-sage)] font-semibold">
                     Ready to restore {importedBackup.tasks.length} tasks on finish.
                   </div>
                 )}
                 {importError && (
-                  <div className="text-[11px] text-[#B93829] dark:text-[#F3A78C] font-semibold">
+                  <div className="text-sm text-[#B93829] dark:text-[#F3A78C] font-semibold">
                     {importError}
                   </div>
                 )}
@@ -593,11 +593,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </aside>
 
           {/* Right Panel: Active Step Card */}
-          <section className="lg:col-span-8 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 sm:p-8 space-y-6">
+          <section className="lg:col-span-8 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 sm:p-6 space-y-4">
             {/* Workspace Token Helper Bar */}
             {step < 4 && !accessToken && (
-              <div className="rounded-2xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-xs text-[var(--text-primary)] leading-relaxed">
+              <div className="rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="text-sm text-[var(--text-primary)] leading-snug">
                   <span className="font-bold text-[var(--accent-ochre)]">
                     Connect Google Calendar &amp; Drive:
                   </span>{' '}
@@ -607,16 +607,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <button
                   type="button"
                   onClick={() => void ensureToken()}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
+                  <KeyRound className="w-4 h-4" />
                   Connect Google
                 </button>
               </div>
             )}
 
             {stepError && (
-              <div className="rounded-2xl bg-[#B93829]/10 border border-[#B93829]/30 p-3.5 text-xs font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-start gap-2">
+              <div className="rounded-xl bg-[#B93829]/10 border border-[#B93829]/30 p-3 text-sm font-semibold text-[#B93829] dark:text-[#F3A78C] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{stepError}</span>
               </div>
@@ -624,12 +624,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             {/* STEP 1: Household Name & Shared Google Calendar */}
             {step === 1 && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <div>
                   <h2 className="text-xl font-display font-semibold text-[var(--text-primary)]">
                     1. Name your household &amp; shared Calendar
                   </h2>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                  <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                     Tasks with due dates stay in two-way sync with this Google
                     Calendar for everyone in your household.
                   </p>
@@ -638,7 +638,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <div>
                   <label
                     htmlFor="onboarding-household-name"
-                    className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5"
+                    className="block text-sm font-bold text-[var(--text-secondary)] mb-1"
                   >
                     Household Name
                   </label>
@@ -649,14 +649,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     value={householdName}
                     onChange={(e) => setHouseholdName(e.target.value)}
                     placeholder="e.g., The Yates Household or Clay St Home"
-                    className="w-full min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2.5 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-terracotta)]"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-terracotta)]"
                   />
                 </div>
 
                 {/* Segmented Mode Toggle: Pick Existing vs Create New Calendar */}
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
                       <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
                       Shared Google Calendar
                     </span>
@@ -664,7 +664,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => setCalendarMode('existing')}
-                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                           calendarMode === 'existing'
                             ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
                             : 'text-[var(--text-secondary)]'
@@ -675,7 +675,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => setCalendarMode('create')}
-                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                           calendarMode === 'create'
                             ? 'bg-[var(--bg-card)] text-[var(--accent-terracotta)] shadow-xs'
                             : 'text-[var(--text-secondary)]'
@@ -687,7 +687,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   </div>
 
                   {calendarMode === 'existing' ? (
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                       <div className="flex items-center gap-2">
                         <select
                           value={
@@ -704,7 +704,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                               setSelectedCalendarName(found.summary);
                             }
                           }}
-                          className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                          className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
                         >
                           <option value="">
                             {calendars.length > 0
@@ -737,7 +737,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div>
                         <label
                           htmlFor="onboarding-cal-id"
-                          className="block text-xs text-[var(--text-muted)] mb-1"
+                          className="block text-sm text-[var(--text-muted)] mb-1"
                         >
                           Selected Calendar ID (or paste manually)
                         </label>
@@ -750,16 +750,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                             setSelectedCalendarName(e.target.value);
                           }}
                           placeholder="primary or ...@group.calendar.google.com"
-                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-mono text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm font-mono text-[var(--text-primary)]"
                         />
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                    <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-3">
                       <div>
                         <label
                           htmlFor="new-cal-name"
-                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                          className="block text-sm font-bold text-[var(--text-secondary)] mb-1"
                         >
                           New Shared Calendar Name
                         </label>
@@ -769,13 +769,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           value={newCalendarName}
                           onChange={(e) => setNewCalendarName(e.target.value)}
                           placeholder="e.g., Family Shared Calendar"
-                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor="new-cal-desc"
-                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                          className="block text-sm font-bold text-[var(--text-secondary)] mb-1"
                         >
                           Description (optional)
                         </label>
@@ -786,14 +786,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           onChange={(e) =>
                             setNewCalendarDescription(e.target.value)
                           }
-                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
                         />
                       </div>
                       <button
                         type="button"
                         disabled={isCreatingCalendar || !newCalendarName.trim()}
                         onClick={() => setShowCreateCalendarConfirm(true)}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
                         <CalendarPlus className="w-4 h-4" />
                         {isCreatingCalendar
@@ -804,7 +804,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   )}
                 </div>
 
-                <div className="pt-4 border-t border-[var(--border-subtle)] flex justify-end">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex justify-end">
                   <button
                     type="button"
                     onClick={() => {
@@ -815,7 +815,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       }
                       setStep(2);
                     }}
-                    className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
                   >
                     Next: Drive Folder
                     <ArrowRight className="w-4 h-4" />
@@ -826,20 +826,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             {/* STEP 2: Shared Google Drive Folder */}
             {step === 2 && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <div>
                   <h2 className="text-xl font-display font-semibold text-[var(--text-primary)]">
                     2. Choose or create a shared Google Drive folder
                   </h2>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                  <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                     Task receipts, photos, manuals, and automatic weekly JSON
                     backups live cleanly in this shared Drive folder.
                   </p>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
                       <Folder className="w-4 h-4 text-[var(--accent-sage)]" />
                       Shared Drive Folder
                     </span>
@@ -847,7 +847,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => setDriveMode('existing')}
-                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                           driveMode === 'existing'
                             ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
                             : 'text-[var(--text-secondary)]'
@@ -858,7 +858,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => setDriveMode('create')}
-                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                           driveMode === 'create'
                             ? 'bg-[var(--bg-card)] text-[var(--accent-terracotta)] shadow-xs'
                             : 'text-[var(--text-secondary)]'
@@ -870,7 +870,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   </div>
 
                   {driveMode === 'existing' ? (
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                       <div className="flex items-center gap-2">
                         <select
                           value={
@@ -890,7 +890,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                               setSelectedFolderName('');
                             }
                           }}
-                          className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                          className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
                         >
                           <option value="">
                             {folders.length > 0
@@ -923,7 +923,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div>
                         <label
                           htmlFor="onboarding-folder-id"
-                          className="block text-xs text-[var(--text-muted)] mb-1"
+                          className="block text-sm text-[var(--text-muted)] mb-1"
                         >
                           Selected Drive Folder ID (leave blank to set up later)
                         </label>
@@ -936,16 +936,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                             setSelectedFolderName(e.target.value);
                           }}
                           placeholder="Paste Google Drive Folder ID or leave empty"
-                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-mono text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] px-3.5 py-2 text-sm font-mono text-[var(--text-primary)]"
                         />
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                    <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-3">
                       <div>
                         <label
                           htmlFor="new-drive-folder-name"
-                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                          className="block text-sm font-bold text-[var(--text-secondary)] mb-1"
                         >
                           New Shared Folder Name
                         </label>
@@ -955,14 +955,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           value={newFolderName}
                           onChange={(e) => setNewFolderName(e.target.value)}
                           placeholder="e.g., Clay St Shared Household"
-                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3.5 py-2 text-[15px] text-[var(--text-primary)]"
                         />
                       </div>
                       <button
                         type="button"
                         disabled={isCreatingFolder || !newFolderName.trim()}
                         onClick={() => setShowCreateFolderConfirm(true)}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
                         <FolderPlus className="w-4 h-4" />
                         {isCreatingFolder
@@ -973,11 +973,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   )}
                 </div>
 
-                <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => setStep(1)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     Back
@@ -988,7 +988,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       setStepError('');
                       setStep(3);
                     }}
-                    className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
                   >
                     Next: Invite Spouse
                     <ArrowRight className="w-4 h-4" />
@@ -999,12 +999,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             {/* STEP 3: Invite Spouse & Additional Members */}
             {step === 3 && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <div>
                   <h2 className="text-xl font-display font-semibold text-[var(--text-primary)]">
                     3. Invite your spouse &amp; additional members
                   </h2>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                  <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                     Invited people automatically join when they sign in with
                     their Google email—or via your copyable invite link. We&apos;ll
                     also share your Calendar and Drive folder with them after
@@ -1013,16 +1013,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </div>
 
                 {/* Primary Spouse / Partner Section */}
-                <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-3">
+                <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5">
                       <Users className="w-4 h-4" />
                       Spouse / Partner (Optional — you can invite later too)
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                     <div className="sm:col-span-4">
-                      <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
                         Short Name
                       </label>
                       <input
@@ -1030,11 +1030,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         value={spouseName}
                         onChange={(e) => setSpouseName(e.target.value)}
                         placeholder="e.g., Alex"
-                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                       />
                     </div>
                     <div className="sm:col-span-5">
-                      <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
                         Google Email Address
                       </label>
                       <input
@@ -1042,11 +1042,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         value={spouseEmail}
                         onChange={(e) => setSpouseEmail(e.target.value)}
                         placeholder="spouse@gmail.com"
-                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-2 text-[15px] text-[var(--text-primary)]"
                       />
                     </div>
                     <div className="sm:col-span-3">
-                      <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
                         Role
                       </label>
                       <select
@@ -1054,7 +1054,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         onChange={(e) =>
                           setSpouseRole(e.target.value as HouseholdRole)
                         }
-                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-2.5 py-2 text-xs font-bold text-[var(--text-primary)]"
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-2.5 py-2 text-sm font-bold text-[var(--text-primary)]"
                       >
                         <option value="admin">Admin</option>
                         <option value="member">Member</option>
@@ -1064,35 +1064,35 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </div>
 
                 {/* Additional Household Members */}
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--text-secondary)]">
+                    <span className="text-sm font-bold text-[var(--text-secondary)]">
                       Additional Household Members
                     </span>
                     <button
                       type="button"
                       onClick={addExtraMemberRow}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <UserPlus className="w-3.5 h-3.5 text-[var(--accent-sage)]" />
+                      <UserPlus className="w-4 h-4 text-[var(--accent-sage)]" />
                       Add Another Member
                     </button>
                   </div>
 
                   {additionalMembers.length === 0 ? (
-                    <p className="text-xs text-[var(--text-muted)]">
+                    <p className="text-sm text-[var(--text-muted)]">
                       Need to include family members, roommates, or helpers?
                       Add them here or anytime in Settings.
                     </p>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="space-y-2">
                       {additionalMembers.map((row) => (
                         <div
                           key={row.id}
-                          className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                          className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
                         >
                           <div className="sm:col-span-3">
-                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            <label className="block text-sm text-[var(--text-secondary)] mb-1">
                               Name
                             </label>
                             <input
@@ -1104,11 +1104,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                 })
                               }
                               placeholder="Name"
-                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-1.5 text-[15px] text-[var(--text-primary)]"
                             />
                           </div>
                           <div className="sm:col-span-5">
-                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            <label className="block text-sm text-[var(--text-secondary)] mb-1">
                               Google Email
                             </label>
                             <input
@@ -1120,11 +1120,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                 })
                               }
                               placeholder="member@gmail.com"
-                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-3 py-1.5 text-[15px] text-[var(--text-primary)]"
                             />
                           </div>
                           <div className="sm:col-span-3">
-                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            <label className="block text-sm text-[var(--text-secondary)] mb-1">
                               Role
                             </label>
                             <select
@@ -1134,7 +1134,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                   role: e.target.value as HouseholdRole,
                                 })
                               }
-                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-2.5 py-1.5 text-xs font-bold text-[var(--text-primary)]"
+                              className="w-full min-h-[40px] rounded-xl bg-[var(--bg-input)] border border-[var(--border-input)] px-2.5 py-1.5 text-sm font-bold text-[var(--text-primary)]"
                             >
                               <option value="member">Member</option>
                               <option value="admin">Admin</option>
@@ -1157,17 +1157,17 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </div>
 
                 {/* Role Explanation Footnote */}
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                <p className="text-sm text-[var(--text-muted)] leading-snug">
                   Admins can manage the shared Calendar, Drive folder, household
                   members, and full JSON restores. Standard Members collaborate
                   on tasks, schedule, and attachments.
                 </p>
 
-                <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-container)] text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     Back
@@ -1176,7 +1176,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={handleRequestFinish}
-                    className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
                     <Check className="w-4 h-4" />
                     {isSubmitting
@@ -1191,16 +1191,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             {/* STEP 4: Setup Complete & Copyable Invite Link */}
             {step === 4 && completionResult && (
-              <div className="space-y-6">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-[var(--accent-sage)]/15 text-[var(--accent-sage)] flex items-center justify-center shrink-0">
+              <div className="space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[var(--accent-sage)]/15 text-[var(--accent-sage)] flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <div>
                     <h2 className="text-xl font-display font-semibold text-[var(--text-primary)]">
                       {completionResult.householdName} is ready
                     </h2>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug">
                       Share this invite link with invited household members, or
                       have them open the app and sign in with their invited
                       Google email to join automatically.
@@ -1209,8 +1209,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </div>
 
                 {/* Copyable Invite Link Box */}
-                <div className="rounded-2xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-4 space-y-2">
-                  <div className="text-xs font-bold text-[var(--text-secondary)]">
+                <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-2">
+                  <div className="text-sm font-bold text-[var(--text-secondary)]">
                     Shareable Household Invite Link
                   </div>
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -1218,21 +1218,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       type="text"
                       readOnly
                       value={completionResult.inviteUrl}
-                      className="flex-1 min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-xs font-mono text-[var(--text-primary)] select-all"
+                      className="flex-1 min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 text-sm font-mono text-[var(--text-primary)] select-all"
                     />
                     <button
                       type="button"
                       onClick={() => void handleCopyInviteLink()}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {copiedLink ? (
                         <>
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-4 h-4" />
                           Copied
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-4 h-4" />
                           Copy Link
                         </>
                       )}
@@ -1242,15 +1242,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
                 {/* Sharing Results per Invited Member */}
                 {completionResult.shareOutcomes.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="text-xs font-bold text-[var(--text-secondary)]">
+                  <div className="space-y-2">
+                    <div className="text-sm font-bold text-[var(--text-secondary)]">
                       Google Calendar &amp; Drive Sharing Summary
                     </div>
-                    <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
+                    <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
                       {completionResult.shareOutcomes.map((outcome) => (
                         <div
                           key={outcome.email}
-                          className="p-3.5 text-xs space-y-1.5"
+                          className="p-3 text-sm space-y-1"
                         >
                           <div className="font-bold text-[var(--text-primary)]">
                             {outcome.email}
@@ -1288,10 +1288,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                     href={outcome.calendarManualUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="text-[11px] font-bold text-[var(--accent-terracotta)] underline inline-flex items-center gap-1"
+                                    className="text-sm font-bold text-[var(--accent-terracotta)] underline inline-flex items-center gap-1"
                                   >
                                     Share Calendar in Google
-                                    <ExternalLink className="w-3 h-3" />
+                                    <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
                                 )}
                               {!outcome.driveShared &&
@@ -1300,10 +1300,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                                     href={outcome.driveManualUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="text-[11px] font-bold text-[var(--accent-terracotta)] underline inline-flex items-center gap-1"
+                                    className="text-sm font-bold text-[var(--accent-terracotta)] underline inline-flex items-center gap-1"
                                   >
                                     Share Folder in Drive
-                                    <ExternalLink className="w-3 h-3" />
+                                    <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
                                 )}
                             </div>
@@ -1314,11 +1314,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   </div>
                 )}
 
-                <div className="pt-4 border-t border-[var(--border-subtle)] flex justify-end">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex justify-end">
                   <button
                     type="button"
                     onClick={onEnterWorkspace}
-                    className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-[15px] font-bold inline-flex items-center gap-2 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
                   >
                     Enter Household Workspace
                     <ArrowRight className="w-4 h-4" />

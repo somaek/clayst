@@ -659,6 +659,71 @@ export async function deleteCalendarEvent(
   }
 }
 
+export async function getCalendarEventById(
+  token: string,
+  calendarId: string,
+  eventId: string
+): Promise<{ event: CalendarEventItem | null; deleted: boolean }> {
+  const encodedCalId = encodeURIComponent(calendarId || 'primary');
+  const encodedEvtId = encodeURIComponent(eventId);
+
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodedCalId}/events/${encodedEvtId}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+
+  if (res.status === 404 || res.status === 410) {
+    return { event: null, deleted: true };
+  }
+
+  if (!res.ok) {
+    throw await parseGoogleApiError('calendar', res);
+  }
+
+  const item = await res.json();
+  if (!item || !item.id || item.status === 'cancelled') {
+    return { event: null, deleted: true };
+  }
+
+  const rawStart = item.start?.dateTime || item.start?.date;
+  if (!rawStart) {
+    return { event: null, deleted: false };
+  }
+
+  const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
+  const start = isAllDay
+    ? new Date(`${item.start.date}T09:00:00`)
+    : new Date(item.start.dateTime);
+
+  const rawEnd = item.end?.dateTime || item.end?.date;
+  const end = rawEnd
+    ? isAllDay
+      ? new Date(`${item.end.date}T17:00:00`)
+      : new Date(item.end.dateTime)
+    : null;
+
+  const updated = item.updated ? new Date(item.updated) : new Date();
+
+  return {
+    deleted: false,
+    event: {
+      id: item.id,
+      summary: item.summary || '(Untitled Event)',
+      description: item.description || '',
+      start,
+      end,
+      isAllDay,
+      htmlLink: item.htmlLink,
+      updated,
+      status: item.status,
+    },
+  };
+}
+
 export interface CalendarSyncResult {
   events: CalendarEventItem[];
   deletedEventIds: string[];
