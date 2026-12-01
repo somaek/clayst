@@ -106,19 +106,8 @@ const IOSInstallModal: React.FC<IOSInstallModalProps> = ({
   );
 };
 
-interface PWAInstallBannerProps {
-  pwa: PWAInstallState;
-  onInstalled?: () => void;
-}
-
-export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
-  pwa,
-  onInstalled,
-}) => {
+function useInstallAction(pwa: PWAInstallState, onInstalled?: () => void) {
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-
-  if (pwa.isInstalled || pwa.isBannerDismissed) return null;
-  if (!pwa.canInstall && !pwa.isIOS) return null;
 
   const handleInstallClick = async () => {
     if (pwa.canInstall) {
@@ -130,6 +119,24 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
       setShowIOSGuide(true);
     }
   };
+
+  return { showIOSGuide, setShowIOSGuide, handleInstallClick };
+}
+
+interface PWAInstallBannerProps {
+  pwa: PWAInstallState;
+  onInstalled?: () => void;
+}
+
+export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
+  pwa,
+  onInstalled,
+}) => {
+  const { showIOSGuide, setShowIOSGuide, handleInstallClick } =
+    useInstallAction(pwa, onInstalled);
+
+  if (pwa.isInstalled || pwa.isBannerDismissed) return null;
+  if (!pwa.canInstall && !pwa.isIOS) return null;
 
   return (
     <>
@@ -187,18 +194,8 @@ export const PWAInstallCard: React.FC<PWAInstallCardProps> = ({
   pwa,
   onInstalled,
 }) => {
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
-
-  const handleInstallClick = async () => {
-    if (pwa.canInstall) {
-      const accepted = await pwa.triggerInstall();
-      if (accepted) {
-        onInstalled?.();
-      }
-    } else if (pwa.isIOS) {
-      setShowIOSGuide(true);
-    }
-  };
+  const { showIOSGuide, setShowIOSGuide, handleInstallClick } =
+    useInstallAction(pwa, onInstalled);
 
   return (
     <>

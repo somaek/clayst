@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import {
   Calendar,
@@ -36,11 +36,11 @@ import {
   parseBackupJsonFile,
 } from '../services/googleWorkspace';
 import { ConfirmDialog } from './ConfirmDialog';
-import { VALIDATION_LIMITS } from '../firebase';
+import { EMAIL_REGEX, VALIDATION_LIMITS } from '../firebase';
 
 export interface OnboardingInviteDraft {
   id: string;
-  label: string;
+  label?: string;
   name: string;
   email: string;
   role: HouseholdRole;
@@ -81,8 +81,6 @@ interface OnboardingWizardProps {
 }
 
 type WizardStep = 1 | 2 | 3 | 4;
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   user,
@@ -289,7 +287,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           setAdditionalMembers(
             otherMembers.slice(1).map((m, idx) => ({
               id: `imp_${idx}_${Date.now()}`,
-              label: `Member ${idx + 3}`,
               name: m.displayName,
               email: m.email,
               role: m.role,
@@ -309,7 +306,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       ...prev,
       {
         id: `extra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        label: `Member ${prev.length + 3}`,
         name: '',
         email: '',
         role: 'member',
@@ -330,10 +326,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     setAdditionalMembers((prev) => prev.filter((row) => row.id !== id));
   };
 
-  const collectValidatedInvites = (): {
+  const validatedInvitesResult = useMemo<{
     invites: Array<{ name: string; email: string; role: HouseholdRole }>;
     error: string | null;
-  } => {
+  }>(() => {
     const myEmail = (user.email || '').trim().toLowerCase();
     const seen = new Set<string>([myEmail]);
     const list: Array<{ name: string; email: string; role: HouseholdRole }> = [];
@@ -385,7 +381,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
 
     return { invites: list, error: null };
-  };
+  }, [user.email, spouseEmail, spouseName, spouseRole, additionalMembers]);
 
   const handleRequestFinish = () => {
     setStepError('');
@@ -393,7 +389,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       setStepError('Please enter a name for your household.');
       return;
     }
-    const { invites, error } = collectValidatedInvites();
+    const { invites, error } = validatedInvitesResult;
     if (error) {
       setStepError(error);
       return;
@@ -407,7 +403,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   const executeFinish = async () => {
     setShowFinishConfirm(false);
-    const { invites, error } = collectValidatedInvites();
+    const { invites, error } = validatedInvitesResult;
     if (error) {
       setStepError(error);
       return;
@@ -453,7 +449,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
   };
 
-  const pendingInviteCount = collectValidatedInvites().invites.length;
+  const validatedInvites = validatedInvitesResult.invites;
+  const pendingInviteCount = validatedInvites.length;
 
   const stepsMeta = [
     {
@@ -1439,15 +1436,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         }`}
         description={
           householdCalendarMode === 'primary'
-            ? `Clay St will invite ${collectValidatedInvites()
-                .invites.map((i) => i.email)
+            ? `Clay St will invite ${validatedInvites
+                .map((i) => i.email)
                 .join(', ')} to "${householdName.trim()}"${
                 selectedFolderId.trim()
                   ? ' and share your selected Google Drive folder with edit access'
                   : ''
               }. Each member will sync tasks to their own Primary Google Calendar.`
-            : `Clay St will invite ${collectValidatedInvites()
-                .invites.map((i) => i.email)
+            : `Clay St will invite ${validatedInvites
+                .map((i) => i.email)
                 .join(', ')} to "${householdName.trim()}" and automatically share your selected Google Calendar${
                 selectedFolderId.trim() ? ' and Google Drive folder' : ''
               } with edit access.`

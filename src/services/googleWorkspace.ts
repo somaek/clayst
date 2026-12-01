@@ -287,11 +287,52 @@ export function parseCalendarDescription(
 // GOOGLE CALENDAR REST API v3
 // ============================================================================
 
-function toLocalYyyyMmDd(date: Date): string {
+export function toLocalYyyyMmDd(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function isFatalWorkspaceAuthError(err: unknown): boolean {
+  return (
+    err instanceof WorkspaceApiError &&
+    (err.info.reason === 'auth_expired' ||
+      err.info.reason === 'insufficient_scopes')
+  );
+}
+
+function parseGoogleCalendarItem(item: any): CalendarEventItem | null {
+  const rawStart = item?.start?.dateTime || item?.start?.date;
+  if (!item?.id || !rawStart) {
+    return null;
+  }
+
+  const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
+  const start = isAllDay
+    ? new Date(`${item.start.date}T09:00:00`)
+    : new Date(item.start.dateTime);
+
+  const rawEnd = item.end?.dateTime || item.end?.date;
+  const end = rawEnd
+    ? isAllDay
+      ? new Date(`${item.end.date}T17:00:00`)
+      : new Date(item.end.dateTime)
+    : null;
+
+  const updated = item.updated ? new Date(item.updated) : new Date();
+
+  return {
+    id: item.id,
+    summary: item.summary || '(Untitled Event)',
+    description: item.description || '',
+    start,
+    end,
+    isAllDay,
+    htmlLink: item.htmlLink,
+    updated,
+    status: item.status,
+  };
 }
 
 export function buildCalendarEventBody(
@@ -449,7 +490,7 @@ export async function shareGoogleCalendarWithMember(
     }
 
     const err = await parseGoogleApiError('calendar', res);
-    if (err.info.reason === 'auth_expired' || err.info.reason === 'insufficient_scopes') {
+    if (isFatalWorkspaceAuthError(err)) {
       throw err;
     }
 
@@ -459,13 +500,10 @@ export async function shareGoogleCalendarWithMember(
       manualUrl,
     };
   } catch (err) {
+    if (isFatalWorkspaceAuthError(err)) {
+      throw err;
+    }
     if (err instanceof WorkspaceApiError) {
-      if (
-        err.info.reason === 'auth_expired' ||
-        err.info.reason === 'insufficient_scopes'
-      ) {
-        throw err;
-      }
       return { shared: false, note: err.info.message, manualUrl };
     }
     return {
@@ -519,7 +557,7 @@ export async function shareDriveFolderWithMember(
     }
 
     const err = await parseGoogleApiError('drive', res);
-    if (err.info.reason === 'auth_expired' || err.info.reason === 'insufficient_scopes') {
+    if (isFatalWorkspaceAuthError(err)) {
       throw err;
     }
 
@@ -529,13 +567,10 @@ export async function shareDriveFolderWithMember(
       manualUrl,
     };
   } catch (err) {
+    if (isFatalWorkspaceAuthError(err)) {
+      throw err;
+    }
     if (err instanceof WorkspaceApiError) {
-      if (
-        err.info.reason === 'auth_expired' ||
-        err.info.reason === 'insufficient_scopes'
-      ) {
-        throw err;
-      }
       return { shared: false, note: err.info.message, manualUrl };
     }
     return {
@@ -703,38 +738,9 @@ export async function getCalendarEventById(
     return { event: null, deleted: true };
   }
 
-  const rawStart = item.start?.dateTime || item.start?.date;
-  if (!rawStart) {
-    return { event: null, deleted: false };
-  }
-
-  const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
-  const start = isAllDay
-    ? new Date(`${item.start.date}T09:00:00`)
-    : new Date(item.start.dateTime);
-
-  const rawEnd = item.end?.dateTime || item.end?.date;
-  const end = rawEnd
-    ? isAllDay
-      ? new Date(`${item.end.date}T17:00:00`)
-      : new Date(item.end.dateTime)
-    : null;
-
-  const updated = item.updated ? new Date(item.updated) : new Date();
-
   return {
     deleted: false,
-    event: {
-      id: item.id,
-      summary: item.summary || '(Untitled Event)',
-      description: item.description || '',
-      start,
-      end,
-      isAllDay,
-      htmlLink: item.htmlLink,
-      updated,
-      status: item.status,
-    },
+    event: parseGoogleCalendarItem(item),
   };
 }
 
@@ -813,34 +819,10 @@ export async function syncCalendarEvents(
         continue;
       }
 
-      const rawStart = item.start?.dateTime || item.start?.date;
-      if (!rawStart) continue;
-
-      const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
-      const start = isAllDay
-        ? new Date(`${item.start.date}T09:00:00`)
-        : new Date(item.start.dateTime);
-
-      const rawEnd = item.end?.dateTime || item.end?.date;
-      const end = rawEnd
-        ? isAllDay
-          ? new Date(`${item.end.date}T17:00:00`)
-          : new Date(item.end.dateTime)
-        : null;
-
-      const updated = item.updated ? new Date(item.updated) : new Date();
-
-      events.push({
-        id: item.id,
-        summary: item.summary || '(Untitled Event)',
-        description: item.description || '',
-        start,
-        end,
-        isAllDay,
-        htmlLink: item.htmlLink,
-        updated,
-        status: item.status,
-      });
+      const parsed = parseGoogleCalendarItem(item);
+      if (parsed) {
+        events.push(parsed);
+      }
     }
 
     return {
@@ -966,6 +948,24 @@ export async function uploadFileMultipartToDrive(
   };
 }
 
+function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function buildDriveParentFilter(folderId: string): string {
+  const cleanFolder = folderId.trim();
+  return cleanFolder && cleanFolder !== 'root'
+    ? ` and '${cleanFolder.replace(/'/g, "\\'")}' in parents`
+    : '';
+}
+
 export async function downloadDriveFile(
   token: string,
   driveFileId: string,
@@ -985,14 +985,7 @@ export async function downloadDriveFile(
   }
 
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName || 'download';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, fileName || 'download');
 }
 
 export function getIsoWeekString(date: Date = new Date()): string {
@@ -1065,14 +1058,7 @@ export function downloadBackupJsonFile(payload: BackupPayload): string {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, fileName);
   return fileName;
 }
 
@@ -1134,10 +1120,7 @@ async function upsertJsonFileInDrive(
   jsonContent: string
 ): Promise<string> {
   const cleanFolder = folderId.trim();
-  const parentFilter =
-    cleanFolder && cleanFolder !== 'root'
-      ? ` and '${cleanFolder.replace(/'/g, "\\'")}' in parents`
-      : '';
+  const parentFilter = buildDriveParentFilter(cleanFolder);
   const q = encodeURIComponent(
     `name = '${fileName.replace(/'/g, "\\'")}' and trashed = false${parentFilter}`
   );
@@ -1229,11 +1212,7 @@ export async function listDriveBackups(
   token: string,
   folderId: string
 ): Promise<DriveBackupFile[]> {
-  const cleanFolder = folderId.trim();
-  const parentFilter =
-    cleanFolder && cleanFolder !== 'root'
-      ? ` and '${cleanFolder.replace(/'/g, "\\'")}' in parents`
-      : '';
+  const parentFilter = buildDriveParentFilter(folderId);
   const q = encodeURIComponent(
     `name contains 'tasks_backup_' and trashed = false${parentFilter}`
   );

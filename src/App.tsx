@@ -205,6 +205,286 @@ function mapInviteDoc(id: string, data: any): HouseholdInvite {
   };
 }
 
+function mapCalendarCacheDocs(
+  docs: Array<{ id: string; data: () => any }>
+): CachedCalendarDoc[] {
+  const loaded: CachedCalendarDoc[] = [];
+  for (const d of docs) {
+    const raw = d.data();
+    const start = toDateOrNull(raw.start);
+    if (!start) continue;
+    loaded.push({
+      docId: d.id,
+      calendarId: raw.calendarId || 'primary',
+      syncedAt: toDateOrNull(raw.syncedAt),
+      event: {
+        id: raw.googleEventId || raw.id || d.id,
+        summary: raw.summary || '(Untitled Event)',
+        description: raw.description || '',
+        start,
+        end: toDateOrNull(raw.end),
+        isAllDay: Boolean(raw.isAllDay),
+        htmlLink: raw.htmlLink || undefined,
+        updated: toDateOrNull(raw.updated) || start,
+      },
+    });
+  }
+  return loaded;
+}
+
+function computeEventEndDate(startDate: Date, isAllDay: boolean): Date {
+  return isAllDay
+    ? new Date(
+        startDate.getFullYear(),
+        startDate.getMonth(),
+        startDate.getDate() + 1,
+        17,
+        0,
+        0
+      )
+    : new Date(startDate.getTime() + 60 * 60 * 1000);
+}
+
+function buildCalendarCacheDocPayload(params: {
+  docId: string;
+  googleEventId: string;
+  calendarId: string;
+  summary: string;
+  description: string;
+  start: Date;
+  end: Date | null;
+  isAllDay: boolean;
+  htmlLink?: string | null;
+  updated: Date;
+  ownerUid?: string;
+}): Record<string, any> {
+  const payload: Record<string, any> = {
+    id: params.docId,
+    googleEventId: params.googleEventId.slice(0, 256),
+    calendarId: params.calendarId.slice(0, 256),
+    summary: (params.summary || '(Untitled Event)').slice(
+      0,
+      VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
+    ),
+    description: (params.description || '').slice(
+      0,
+      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+    ),
+    start: Timestamp.fromDate(params.start),
+    end: params.end ? Timestamp.fromDate(params.end) : null,
+    isAllDay: Boolean(params.isAllDay),
+    htmlLink: params.htmlLink
+      ? params.htmlLink.slice(0, VALIDATION_LIMITS.MAX_HTML_LINK_LENGTH)
+      : null,
+    updated: Timestamp.fromDate(params.updated),
+    syncedAt: serverTimestamp(),
+  };
+  if (params.ownerUid) {
+    payload.ownerUid = params.ownerUid;
+  }
+  return payload;
+}
+
+async function commitCalendarCacheSyncBatch(params: {
+  events: CalendarEventItem[];
+  deletedEventIds: string[];
+  existingDocs: CachedCalendarDoc[];
+  isFullWindowSync: boolean;
+  calendarId: string;
+  ownerUid?: string;
+  getDocRef: (docId: string) => ReturnType<typeof doc>;
+  errorPath: string;
+}): Promise<void> {
+  const seenDocIds = new Set<string>();
+  const batchOps: Array<
+    | { type: 'set'; docId: string; data: Record<string, any> }
+    | { type: 'delete'; docId: string }
+  > = [];
+
+  for (const ev of params.events) {
+    if (!ev.id) continue;
+    const docId = sanitizeCalendarCacheDocId(ev.id);
+    seenDocIds.add(docId);
+    batchOps.push({
+      type: 'set',
+      docId,
+      data: buildCalendarCacheDocPayload({
+        docId,
+        googleEventId: ev.id,
+        calendarId: params.calendarId,
+        summary: ev.summary,
+        description: ev.description,
+        start: ev.start,
+        end: ev.end,
+        isAllDay: ev.isAllDay,
+        htmlLink: ev.htmlLink,
+        updated: ev.updated,
+        ownerUid: params.ownerUid,
+      }),
+    });
+  }
+
+  for (const delId of params.deletedEventIds) {
+    if (!delId) continue;
+    const docId = sanitizeCalendarCacheDocId(delId);
+    if (!seenDocIds.has(docId)) {
+      batchOps.push({ type: 'delete', docId });
+    }
+  }
+
+  if (params.isFullWindowSync) {
+    for (const existingDoc of params.existingDocs) {
+      if (!seenDocIds.has(existingDoc.docId)) {
+        batchOps.push({ type: 'delete', docId: existingDoc.docId });
+      }
+    }
+  }
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
+    const chunk = batchOps.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      const ref = params.getDocRef(op.docId);
+      if (op.type === 'set') {
+        batch.set(ref, op.data);
+      } else {
+        batch.delete(ref);
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (cacheErr) {
+      handleFirestoreError(cacheErr, OperationType.WRITE, params.errorPath);
+    }
+  }
+}
+
+function buildUserProfilePayload(
+  user: User,
+  emailLower: string,
+  displayName: string,
+  activeHouseholdId: string | null
+) {
+  return {
+    uid: user.uid,
+    email: emailLower,
+    displayName,
+    photoURL: user.photoURL || null,
+    activeHouseholdId,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function sanitizeBackupTaskRecord(
+  item: BackupPayload['tasks'][number],
+  options: {
+    cleanId: string;
+    fallbackCreatedBy: string;
+    existingTask?: HouseholdTask;
+    incomingCreatedAt: Date;
+    incomingUpdatedAt: Date;
+  }
+) {
+  const incomingDueDate = item.dueDate ? new Date(item.dueDate) : null;
+  return {
+    id: options.cleanId,
+    title: (item.title || 'Restored Task').slice(
+      0,
+      VALIDATION_LIMITS.MAX_TITLE_LENGTH
+    ),
+    description: (item.description || '').slice(
+      0,
+      VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+    ),
+    nextStep: (item.nextStep || '').slice(
+      0,
+      VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
+    ),
+    assignee: item.assignee || 'EITHER',
+    dueDate: incomingDueDate ? Timestamp.fromDate(incomingDueDate) : null,
+    isAllDay: Boolean(item.isAllDay),
+    subtasks: Array.isArray(item.subtasks)
+      ? item.subtasks.slice(0, VALIDATION_LIMITS.MAX_SUBTASKS)
+      : [],
+    attachments: Array.isArray(item.attachments)
+      ? item.attachments.slice(0, VALIDATION_LIMITS.MAX_ATTACHMENTS)
+      : [],
+    calendarEventId: item.calendarEventId || null,
+    isCompleted: Boolean(item.isCompleted),
+    createdBy:
+      options.existingTask?.createdBy ||
+      item.createdBy ||
+      options.fallbackCreatedBy,
+    createdAt: options.existingTask
+      ? Timestamp.fromDate(options.existingTask.createdAt)
+      : Timestamp.fromDate(options.incomingCreatedAt),
+    updatedAt: Timestamp.fromDate(options.incomingUpdatedAt),
+  };
+}
+
+function buildFallbackShareOutcome(params: {
+  email: string;
+  calendarMode: HouseholdCalendarMode;
+  sharedDriveFolderId: string;
+  reason: 'error' | 'no_token';
+  sharedCalendarNoTokenNote?: string;
+  driveNoTokenNote?: string;
+}): WorkspaceShareOutcome {
+  const isPrimary = params.calendarMode === 'primary';
+  const driveManualUrl = params.sharedDriveFolderId
+    ? `https://drive.google.com/drive/folders/${encodeURIComponent(
+        params.sharedDriveFolderId
+      )}`
+    : 'https://drive.google.com/drive/my-drive';
+  const calendarManualUrl = 'https://calendar.google.com/calendar/u/0/r/settings';
+
+  if (params.reason === 'error') {
+    return {
+      email: params.email,
+      calendarShared: isPrimary,
+      calendarNote: isPrimary
+        ? 'Primary Calendars mode — each member syncs to their own Primary Calendar.'
+        : 'Reconnect Google Workspace to retry sharing.',
+      calendarManualUrl,
+      driveShared: false,
+      driveNote: 'Reconnect Google Workspace to retry sharing.',
+      driveManualUrl,
+    };
+  }
+
+  return {
+    email: params.email,
+    calendarShared: isPrimary,
+    calendarNote: isPrimary
+      ? 'Primary Calendars mode — no shared calendar needed.'
+      : params.sharedCalendarNoTokenNote ||
+        'Google Workspace token not connected yet.',
+    calendarManualUrl,
+    driveShared: !params.sharedDriveFolderId,
+    driveNote: params.sharedDriveFolderId
+      ? params.driveNoTokenNote || 'Google Workspace token not connected yet.'
+      : 'No shared Drive folder configured.',
+    driveManualUrl,
+  };
+}
+
+const WorkspaceSplashScreen: React.FC<{ message: string }> = ({ message }) => (
+  <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
+    <div className="text-center space-y-3">
+      <img
+        src="/assets/aistudio/image_04dd6c6e.png"
+        alt="Clay St logo"
+        referrerPolicy="no-referrer"
+        className="w-20 h-20 rounded-3xl mx-auto object-cover shadow-xs"
+      />
+      <div className="font-display font-semibold text-base text-[var(--text-secondary)]">
+        {message}
+      </div>
+    </div>
+  </div>
+);
+
 function ClayStWorkspace() {
   // Appearance state (defaults to 'light')
   const [appearance, setAppearance] = useState<AppearanceMode>(() => {
@@ -624,26 +904,18 @@ function ClayStWorkspace() {
             );
             if (!memberSnap.exists()) {
               resolvedHid = null;
-              await setDoc(profileRef, {
-                uid: user.uid,
-                email: emailLower,
-                displayName,
-                photoURL: user.photoURL || null,
-                activeHouseholdId: null,
-                updatedAt: serverTimestamp(),
-              });
+              await setDoc(
+                profileRef,
+                buildUserProfilePayload(user, emailLower, displayName, null)
+              );
             }
           } catch {
             // Permission denied means user was removed from that household
             resolvedHid = null;
-            await setDoc(profileRef, {
-              uid: user.uid,
-              email: emailLower,
-              displayName,
-              photoURL: user.photoURL || null,
-              activeHouseholdId: null,
-              updatedAt: serverTimestamp(),
-            });
+            await setDoc(
+              profileRef,
+              buildUserProfilePayload(user, emailLower, displayName, null)
+            );
           }
         }
 
@@ -675,14 +947,15 @@ function ClayStWorkspace() {
                 invitedByUid: null,
                 joinedAt: serverTimestamp(),
               });
-              batch.set(profileRef, {
-                uid: user.uid,
-                email: emailLower,
-                displayName,
-                photoURL: user.photoURL || null,
-                activeHouseholdId: LEGACY_HOUSEHOLD_ID,
-                updatedAt: serverTimestamp(),
-              });
+              batch.set(
+                profileRef,
+                buildUserProfilePayload(
+                  user,
+                  emailLower,
+                  displayName,
+                  LEGACY_HOUSEHOLD_ID
+                )
+              );
               await batch.commit();
               resolvedHid = LEGACY_HOUSEHOLD_ID;
             } else {
@@ -730,14 +1003,15 @@ function ClayStWorkspace() {
                     joinedAt: serverTimestamp(),
                   }
                 );
-                batch.set(profileRef, {
-                  uid: user.uid,
-                  email: emailLower,
-                  displayName,
-                  photoURL: user.photoURL || null,
-                  activeHouseholdId: LEGACY_HOUSEHOLD_ID,
-                  updatedAt: serverTimestamp(),
-                });
+                batch.set(
+                  profileRef,
+                  buildUserProfilePayload(
+                    user,
+                    emailLower,
+                    displayName,
+                    LEGACY_HOUSEHOLD_ID
+                  )
+                );
                 await batch.commit();
                 resolvedHid = LEGACY_HOUSEHOLD_ID;
               }
@@ -918,28 +1192,7 @@ function ClayStWorkspace() {
     const unsubCalendarCache = onSnapshot(
       collection(db, 'households', hid, 'calendarCache'),
       (snap) => {
-        const loaded: CachedCalendarDoc[] = [];
-        for (const d of snap.docs) {
-          const raw = d.data();
-          const start = toDateOrNull(raw.start);
-          if (!start) continue;
-          loaded.push({
-            docId: d.id,
-            calendarId: raw.calendarId || 'primary',
-            syncedAt: toDateOrNull(raw.syncedAt),
-            event: {
-              id: raw.googleEventId || raw.id || d.id,
-              summary: raw.summary || '(Untitled Event)',
-              description: raw.description || '',
-              start,
-              end: toDateOrNull(raw.end),
-              isAllDay: Boolean(raw.isAllDay),
-              htmlLink: raw.htmlLink || undefined,
-              updated: toDateOrNull(raw.updated) || start,
-            },
-          });
-        }
-        setCachedCalendarDocs(loaded);
+        setCachedCalendarDocs(mapCalendarCacheDocs(snap.docs));
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, calendarCacheColPath);
@@ -954,28 +1207,7 @@ function ClayStWorkspace() {
     const unsubPrimaryCalendarCache = onSnapshot(
       primaryCalendarCacheQuery,
       (snap) => {
-        const loaded: CachedCalendarDoc[] = [];
-        for (const d of snap.docs) {
-          const raw = d.data();
-          const start = toDateOrNull(raw.start);
-          if (!start) continue;
-          loaded.push({
-            docId: d.id,
-            calendarId: raw.calendarId || 'primary',
-            syncedAt: toDateOrNull(raw.syncedAt),
-            event: {
-              id: raw.googleEventId || raw.id || d.id,
-              summary: raw.summary || '(Untitled Event)',
-              description: raw.description || '',
-              start,
-              end: toDateOrNull(raw.end),
-              isAllDay: Boolean(raw.isAllDay),
-              htmlLink: raw.htmlLink || undefined,
-              updated: toDateOrNull(raw.updated) || start,
-            },
-          });
-        }
-        setPrimaryCachedCalendarDocs(loaded);
+        setPrimaryCachedCalendarDocs(mapCalendarCacheDocs(snap.docs));
       },
       (err) => {
         handleFirestoreError(
@@ -1207,14 +1439,10 @@ function ClayStWorkspace() {
       joinedAt: serverTimestamp(),
     });
 
-    batch.set(doc(db, 'userProfiles', user.uid), {
-      uid: user.uid,
-      email: emailLower,
-      displayName: myDisplayName,
-      photoURL: user.photoURL || null,
-      activeHouseholdId: hid,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'userProfiles', user.uid),
+      buildUserProfilePayload(user, emailLower, myDisplayName, hid)
+    );
 
     const createdInvites: Array<{
       id: string;
@@ -1289,44 +1517,24 @@ function ClayStWorkspace() {
           });
         } catch (err) {
           captureWorkspaceError(err);
-          shareOutcomes.push({
-            email: inv.email,
-            calendarShared: onboardingCalendarMode === 'primary',
-            calendarNote:
-              onboardingCalendarMode === 'primary'
-                ? 'Primary Calendars mode — each member syncs to their own Primary Calendar.'
-                : 'Reconnect Google Workspace to retry sharing.',
-            calendarManualUrl:
-              'https://calendar.google.com/calendar/u/0/r/settings',
-            driveShared: false,
-            driveNote: 'Reconnect Google Workspace to retry sharing.',
-            driveManualUrl: payload.sharedDriveFolderId
-              ? `https://drive.google.com/drive/folders/${encodeURIComponent(
-                  payload.sharedDriveFolderId
-                )}`
-              : 'https://drive.google.com/drive/my-drive',
-          });
+          shareOutcomes.push(
+            buildFallbackShareOutcome({
+              email: inv.email,
+              calendarMode: onboardingCalendarMode,
+              sharedDriveFolderId: payload.sharedDriveFolderId,
+              reason: 'error',
+            })
+          );
         }
       } else {
-        shareOutcomes.push({
-          email: inv.email,
-          calendarShared: onboardingCalendarMode === 'primary',
-          calendarNote:
-            onboardingCalendarMode === 'primary'
-              ? 'Primary Calendars mode — no shared calendar needed.'
-              : 'Google Workspace token not connected yet.',
-          calendarManualUrl:
-            'https://calendar.google.com/calendar/u/0/r/settings',
-          driveShared: !payload.sharedDriveFolderId,
-          driveNote: payload.sharedDriveFolderId
-            ? 'Google Workspace token not connected yet.'
-            : 'No shared Drive folder configured.',
-          driveManualUrl: payload.sharedDriveFolderId
-            ? `https://drive.google.com/drive/folders/${encodeURIComponent(
-                payload.sharedDriveFolderId
-              )}`
-            : 'https://drive.google.com/drive/my-drive',
-        });
+        shareOutcomes.push(
+          buildFallbackShareOutcome({
+            email: inv.email,
+            calendarMode: onboardingCalendarMode,
+            sharedDriveFolderId: payload.sharedDriveFolderId,
+            reason: 'no_token',
+          })
+        );
       }
     }
 
@@ -1337,37 +1545,16 @@ function ClayStWorkspace() {
         const now = new Date();
         const createdAt = item.createdAt ? new Date(item.createdAt) : now;
         const updatedAt = item.updatedAt ? new Date(item.updatedAt) : now;
-        const dueDate = item.dueDate ? new Date(item.dueDate) : null;
         try {
-          await setDoc(doc(db, 'households', hid, 'tasks', cleanId), {
-            id: cleanId,
-            title: (item.title || 'Restored Task').slice(
-              0,
-              VALIDATION_LIMITS.MAX_TITLE_LENGTH
-            ),
-            description: (item.description || '').slice(
-              0,
-              VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-            ),
-            nextStep: (item.nextStep || '').slice(
-              0,
-              VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
-            ),
-            assignee: item.assignee || 'EITHER',
-            dueDate: dueDate ? Timestamp.fromDate(dueDate) : null,
-            isAllDay: Boolean(item.isAllDay),
-            subtasks: Array.isArray(item.subtasks)
-              ? item.subtasks.slice(0, VALIDATION_LIMITS.MAX_SUBTASKS)
-              : [],
-            attachments: Array.isArray(item.attachments)
-              ? item.attachments.slice(0, VALIDATION_LIMITS.MAX_ATTACHMENTS)
-              : [],
-            calendarEventId: item.calendarEventId || null,
-            isCompleted: Boolean(item.isCompleted),
-            createdBy: item.createdBy || emailLower,
-            createdAt: Timestamp.fromDate(createdAt),
-            updatedAt: Timestamp.fromDate(updatedAt),
-          });
+          await setDoc(
+            doc(db, 'households', hid, 'tasks', cleanId),
+            sanitizeBackupTaskRecord(item, {
+              cleanId,
+              fallbackCreatedBy: emailLower,
+              incomingCreatedAt: createdAt,
+              incomingUpdatedAt: updatedAt,
+            })
+          );
         } catch (err) {
           console.warn('Could not import task during onboarding:', cleanId, err);
         }
@@ -1409,14 +1596,10 @@ function ClayStWorkspace() {
       invitedByUid: invite.invitedByUid,
       joinedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'userProfiles', user.uid), {
-      uid: user.uid,
-      email: emailLower,
-      displayName,
-      photoURL: user.photoURL || null,
-      activeHouseholdId: invite.householdId,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'userProfiles', user.uid),
+      buildUserProfilePayload(user, emailLower, displayName, invite.householdId)
+    );
 
     await batch.commit();
     clearUrlInviteParams();
@@ -1517,44 +1700,24 @@ function ClayStWorkspace() {
         });
       } catch (err) {
         captureWorkspaceError(err);
-        outcome = {
+        outcome = buildFallbackShareOutcome({
           email: cleanInviteeEmail,
-          calendarShared: currentMode === 'primary',
-          calendarNote:
-            currentMode === 'primary'
-              ? 'Primary Calendars mode — each member syncs to their own Primary Calendar.'
-              : 'Reconnect Google Workspace to retry sharing.',
-          calendarManualUrl:
-            'https://calendar.google.com/calendar/u/0/r/settings',
-          driveShared: false,
-          driveNote: 'Reconnect Google Workspace to retry sharing.',
-          driveManualUrl: currentHousehold.sharedDriveFolderId
-            ? `https://drive.google.com/drive/folders/${encodeURIComponent(
-                currentHousehold.sharedDriveFolderId
-              )}`
-            : 'https://drive.google.com/drive/my-drive',
-        };
+          calendarMode: currentMode,
+          sharedDriveFolderId: currentHousehold.sharedDriveFolderId,
+          reason: 'error',
+        });
       }
     } else {
-      outcome = {
+      outcome = buildFallbackShareOutcome({
         email: cleanInviteeEmail,
-        calendarShared: currentMode === 'primary',
-        calendarNote:
-          currentMode === 'primary'
-            ? 'Primary Calendars mode — no shared calendar needed.'
-            : 'Connect Google Workspace to auto-share Calendar.',
-        calendarManualUrl:
-          'https://calendar.google.com/calendar/u/0/r/settings',
-        driveShared: !currentHousehold.sharedDriveFolderId,
-        driveNote: currentHousehold.sharedDriveFolderId
-          ? 'Connect Google Workspace to auto-share Drive folder.'
-          : 'No shared Drive folder configured.',
-        driveManualUrl: currentHousehold.sharedDriveFolderId
-          ? `https://drive.google.com/drive/folders/${encodeURIComponent(
-              currentHousehold.sharedDriveFolderId
-            )}`
-          : 'https://drive.google.com/drive/my-drive',
-      };
+        calendarMode: currentMode,
+        sharedDriveFolderId: currentHousehold.sharedDriveFolderId,
+        reason: 'no_token',
+        sharedCalendarNoTokenNote:
+          'Connect Google Workspace to auto-share Calendar.',
+        driveNoTokenNote:
+          'Connect Google Workspace to auto-share Drive folder.',
+      });
     }
 
     showToast(`Invited ${cleanInviteeName} (${cleanInviteeEmail}).`);
@@ -1699,14 +1862,10 @@ function ClayStWorkspace() {
     try {
       const batch = writeBatch(db);
       batch.delete(doc(db, 'households', hid, 'members', user.uid));
-      batch.set(doc(db, 'userProfiles', user.uid), {
-        uid: user.uid,
-        email: emailLower,
-        displayName,
-        photoURL: user.photoURL || null,
-        activeHouseholdId: null,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(
+        doc(db, 'userProfiles', user.uid),
+        buildUserProfilePayload(user, emailLower, displayName, null)
+      );
       await batch.commit();
       setActiveHouseholdId(null);
       setBypassInviteChoice(false);
@@ -1766,39 +1925,22 @@ function ClayStWorkspace() {
       updatedDate: Date
     ) => {
       const cacheDocId = sanitizeCalendarCacheDocId(eventIdToCache);
-      const eventEndDate = isAllDay
-        ? new Date(
-            dueDateVal.getFullYear(),
-            dueDateVal.getMonth(),
-            dueDateVal.getDate() + 1,
-            17,
-            0,
-            0
-          )
-        : new Date(dueDateVal.getTime() + 60 * 60 * 1000);
       try {
         await setDoc(
           doc(db, 'userProfiles', uid, 'primaryCalendarCache', cacheDocId),
-          {
-            id: cacheDocId,
+          buildCalendarCacheDocPayload({
+            docId: cacheDocId,
             ownerUid: uid,
-            googleEventId: eventIdToCache.slice(0, 256),
+            googleEventId: eventIdToCache,
             calendarId: 'primary',
-            summary: (summary || '(Untitled Event)').slice(
-              0,
-              VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
-            ),
-            description: (description || '').slice(
-              0,
-              VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-            ),
-            start: Timestamp.fromDate(dueDateVal),
-            end: Timestamp.fromDate(eventEndDate),
-            isAllDay: Boolean(isAllDay),
+            summary,
+            description,
+            start: dueDateVal,
+            end: computeEventEndDate(dueDateVal, isAllDay),
+            isAllDay,
             htmlLink: null,
-            updated: Timestamp.fromDate(updatedDate),
-            syncedAt: serverTimestamp(),
-          }
+            updated: updatedDate,
+          })
         );
       } catch {
         // Non-blocking cache write; next Sync Now will reconcile
@@ -2003,7 +2145,7 @@ function ClayStWorkspace() {
       const mode: HouseholdCalendarMode =
         settingsRef.current.calendarMode === 'primary' ? 'primary' : 'shared';
 
-      if (mode === 'primary') {
+      const syncPrimaryCalendar = async () => {
         if (!user?.uid) return;
         const uid = user.uid;
         const syncTokenStorageKey = `clay_st_primary_cal_sync_token_${uid}`;
@@ -2028,105 +2170,41 @@ function ClayStWorkspace() {
           }
 
           // Persist synced personal Primary Calendar events strictly to userProfiles/{uid}/primaryCalendarCache
-          const isFullWindowSync =
-            !storedSyncToken || result.didFullWindowRecovery;
-          const seenDocIds = new Set<string>();
-          const batchOps: Array<
-            | { type: 'set'; docId: string; data: Record<string, any> }
-            | { type: 'delete'; docId: string }
-          > = [];
+          await commitCalendarCacheSyncBatch({
+            events: result.events,
+            deletedEventIds: result.deletedEventIds,
+            existingDocs: existingPrimaryDocs,
+            isFullWindowSync: !storedSyncToken || result.didFullWindowRecovery,
+            calendarId: 'primary',
+            ownerUid: uid,
+            getDocRef: (docId) =>
+              doc(db, 'userProfiles', uid, 'primaryCalendarCache', docId),
+            errorPath: `userProfiles/${uid}/primaryCalendarCache`,
+          });
 
-          for (const ev of result.events) {
-            if (!ev.id) continue;
-            const docId = sanitizeCalendarCacheDocId(ev.id);
-            seenDocIds.add(docId);
-            batchOps.push({
-              type: 'set',
-              docId,
-              data: {
-                id: docId,
-                ownerUid: uid,
-                googleEventId: ev.id.slice(0, 256),
-                calendarId: 'primary',
-                summary: (ev.summary || '(Untitled Event)').slice(
-                  0,
-                  VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
-                ),
-                description: (ev.description || '').slice(
-                  0,
-                  VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-                ),
-                start: Timestamp.fromDate(ev.start),
-                end: ev.end ? Timestamp.fromDate(ev.end) : null,
-                isAllDay: Boolean(ev.isAllDay),
-                htmlLink: ev.htmlLink
-                  ? ev.htmlLink.slice(0, VALIDATION_LIMITS.MAX_HTML_LINK_LENGTH)
-                  : null,
-                updated: Timestamp.fromDate(ev.updated),
-                syncedAt: serverTimestamp(),
-              },
-            });
+          // Pre-index linked tasks & primary links for O(1) reconciliation lookups
+          const tasksById = new Map<string, HouseholdTask>();
+          for (const t of tasksRef.current) {
+            if (!tasksById.has(t.id)) tasksById.set(t.id, t);
           }
-
-          for (const delId of result.deletedEventIds) {
-            if (!delId) continue;
-            const docId = sanitizeCalendarCacheDocId(delId);
-            if (!seenDocIds.has(docId)) {
-              batchOps.push({ type: 'delete', docId });
+          const privateTasksByEventId = new Map<string, HouseholdTask>();
+          for (const t of privateTasksRef.current) {
+            if (t.calendarEventId && !privateTasksByEventId.has(t.calendarEventId)) {
+              privateTasksByEventId.set(t.calendarEventId, t);
             }
           }
-
-          if (isFullWindowSync) {
-            for (const existingDoc of existingPrimaryDocs) {
-              if (!seenDocIds.has(existingDoc.docId)) {
-                batchOps.push({ type: 'delete', docId: existingDoc.docId });
-              }
+          const linksByEventId = new Map<string, PrimaryCalendarLink>();
+          for (const l of primaryCalendarLinksRef.current) {
+            if (l.householdId === hid && !linksByEventId.has(l.googleEventId)) {
+              linksByEventId.set(l.googleEventId, l);
             }
           }
-
-          const CHUNK_SIZE = 400;
-          for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
-            const chunk = batchOps.slice(i, i + CHUNK_SIZE);
-            const batch = writeBatch(db);
-            for (const op of chunk) {
-              const ref = doc(
-                db,
-                'userProfiles',
-                uid,
-                'primaryCalendarCache',
-                op.docId
-              );
-              if (op.type === 'set') {
-                batch.set(ref, op.data);
-              } else {
-                batch.delete(ref);
-              }
-            }
-            try {
-              await batch.commit();
-            } catch (cacheErr) {
-              handleFirestoreError(
-                cacheErr,
-                OperationType.WRITE,
-                `userProfiles/${uid}/primaryCalendarCache`
-              );
-            }
-          }
-
-          // Reconcile inbound Google Calendar edits for linked Private Tasks & linked Shared Tasks
-          const currentTasks = tasksRef.current;
-          const currentPrivateTasks = privateTasksRef.current;
-          const currentLinks = primaryCalendarLinksRef.current.filter(
-            (l) => l.householdId === hid
-          );
           const currentSettings = settingsRef.current;
           const currentMembers = membersRef.current;
 
           for (const ev of result.events) {
             // 1) Check linked Private Task
-            const linkedPriv = currentPrivateTasks.find(
-              (t) => t.calendarEventId === ev.id
-            );
+            const linkedPriv = privateTasksByEventId.get(ev.id);
             if (
               linkedPriv &&
               ev.updated.getTime() > linkedPriv.updatedAt.getTime() + 5000
@@ -2166,11 +2244,9 @@ function ClayStWorkspace() {
             }
 
             // 2) Check linked Shared Task via primaryCalendarLinks
-            const link = currentLinks.find((l) => l.googleEventId === ev.id);
+            const link = linksByEventId.get(ev.id);
             if (!link) continue;
-            const linkedSharedTask = currentTasks.find(
-              (t) => t.id === link.taskId
-            );
+            const linkedSharedTask = tasksById.get(link.taskId);
             if (!linkedSharedTask) continue;
 
             if (
@@ -2231,9 +2307,7 @@ function ClayStWorkspace() {
 
           // Handle remotely deleted Primary Calendar events
           for (const deletedId of result.deletedEventIds) {
-            const linkedPriv = currentPrivateTasks.find(
-              (t) => t.calendarEventId === deletedId
-            );
+            const linkedPriv = privateTasksByEventId.get(deletedId);
             if (linkedPriv) {
               const privDocPath = `userProfiles/${uid}/privateTasks/${linkedPriv.id}`;
               try {
@@ -2249,9 +2323,7 @@ function ClayStWorkspace() {
               }
             }
 
-            const link = currentLinks.find(
-              (l) => l.googleEventId === deletedId
-            );
+            const link = linksByEventId.get(deletedId);
             if (link) {
               try {
                 await deleteDoc(
@@ -2275,260 +2347,200 @@ function ClayStWorkspace() {
         } finally {
           setIsSyncingCalendar(false);
         }
-        return;
-      }
+      };
 
-      // Shared Calendar Mode (existing shared calendarCache + targeted private tasks check)
-      const calId = settingsRef.current.sharedCalendarId || 'primary';
-      const syncTokenStorageKey = `clay_st_cal_sync_token_${hid}_${calId}`;
-      const existingCacheDocsForCal = cachedCalendarDocsRef.current.filter(
-        (d) => d.calendarId === calId
-      );
-      // Force an initial full-window sync if Firestore calendarCache has no docs yet for this calendar
-      const storedSyncToken =
-        existingCacheDocsForCal.length > 0
-          ? localStorage.getItem(syncTokenStorageKey)
-          : null;
+      const syncSharedCalendar = async () => {
+        const calId = settingsRef.current.sharedCalendarId || 'primary';
+        const syncTokenStorageKey = `clay_st_cal_sync_token_${hid}_${calId}`;
+        const existingCacheDocsForCal = cachedCalendarDocsRef.current.filter(
+          (d) => d.calendarId === calId
+        );
+        // Force an initial full-window sync if Firestore calendarCache has no docs yet for this calendar
+        const storedSyncToken =
+          existingCacheDocsForCal.length > 0
+            ? localStorage.getItem(syncTokenStorageKey)
+            : null;
 
-      setIsSyncingCalendar(true);
-      setWorkspaceError(null);
+        setIsSyncingCalendar(true);
+        setWorkspaceError(null);
 
-      try {
-        const result = await syncCalendarEvents(token, calId, storedSyncToken);
-
-        if (result.nextSyncToken) {
-          localStorage.setItem(syncTokenStorageKey, result.nextSyncToken);
-        }
-
-        // Persist synced events & deletions to Firestore calendarCache for instant reload
-        const isFullWindowSync =
-          !storedSyncToken || result.didFullWindowRecovery;
-        const seenDocIds = new Set<string>();
-        const batchOps: Array<
-          | { type: 'set'; docId: string; data: Record<string, any> }
-          | { type: 'delete'; docId: string }
-        > = [];
-
-        for (const ev of result.events) {
-          if (!ev.id) continue;
-          const docId = sanitizeCalendarCacheDocId(ev.id);
-          seenDocIds.add(docId);
-          batchOps.push({
-            type: 'set',
-            docId,
-            data: {
-              id: docId,
-              googleEventId: ev.id.slice(0, 256),
-              calendarId: calId.slice(0, 256),
-              summary: (ev.summary || '(Untitled Event)').slice(
-                0,
-                VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
-              ),
-              description: (ev.description || '').slice(
-                0,
-                VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-              ),
-              start: Timestamp.fromDate(ev.start),
-              end: ev.end ? Timestamp.fromDate(ev.end) : null,
-              isAllDay: Boolean(ev.isAllDay),
-              htmlLink: ev.htmlLink
-                ? ev.htmlLink.slice(0, VALIDATION_LIMITS.MAX_HTML_LINK_LENGTH)
-                : null,
-              updated: Timestamp.fromDate(ev.updated),
-              syncedAt: serverTimestamp(),
-            },
-          });
-        }
-
-        for (const delId of result.deletedEventIds) {
-          if (!delId) continue;
-          const docId = sanitizeCalendarCacheDocId(delId);
-          if (!seenDocIds.has(docId)) {
-            batchOps.push({ type: 'delete', docId });
-          }
-        }
-
-        if (isFullWindowSync) {
-          for (const existingDoc of existingCacheDocsForCal) {
-            if (!seenDocIds.has(existingDoc.docId)) {
-              batchOps.push({ type: 'delete', docId: existingDoc.docId });
-            }
-          }
-        }
-
-        const CHUNK_SIZE = 400;
-        for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
-          const chunk = batchOps.slice(i, i + CHUNK_SIZE);
-          const batch = writeBatch(db);
-          for (const op of chunk) {
-            const ref = doc(db, 'households', hid, 'calendarCache', op.docId);
-            if (op.type === 'set') {
-              batch.set(ref, op.data);
-            } else {
-              batch.delete(ref);
-            }
-          }
-          try {
-            await batch.commit();
-          } catch (cacheErr) {
-            handleFirestoreError(
-              cacheErr,
-              OperationType.WRITE,
-              `households/${hid}/calendarCache`
-            );
-          }
-        }
-
-        // Reconcile linked Firestore tasks using last-write-wins via updatedAt
-        const currentTasks = tasksRef.current;
-        const currentSettings = settingsRef.current;
-        const currentMembers = membersRef.current;
-
-        for (const ev of result.events) {
-          const linkedTask = currentTasks.find(
-            (t) => t.calendarEventId === ev.id
-          );
-          if (!linkedTask) continue;
-
-          if (ev.updated.getTime() > linkedTask.updatedAt.getTime() + 5000) {
-            const parsedMeta = parseCalendarDescription(
-              ev.description,
-              currentSettings,
-              currentMembers
-            );
-            const taskDocPath = `households/${hid}/tasks/${linkedTask.id}`;
-            try {
-              await updateDoc(doc(db, 'households', hid, 'tasks', linkedTask.id), {
-                title: ev.summary.slice(0, VALIDATION_LIMITS.MAX_TITLE_LENGTH),
-                description: parsedMeta.cleanDescription.slice(
-                  0,
-                  VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-                ),
-                nextStep: (parsedMeta.nextStep || linkedTask.nextStep || '').slice(
-                  0,
-                  VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
-                ),
-                assignee: parsedMeta.assignee || linkedTask.assignee,
-                dueDate: Timestamp.fromDate(ev.start),
-                isAllDay: ev.isAllDay,
-                updatedAt: Timestamp.fromDate(ev.updated),
-              });
-            } catch (err) {
-              handleFirestoreError(err, OperationType.UPDATE, taskDocPath);
-            }
-          }
-        }
-
-        // Unlink any tasks whose Calendar event was deleted remotely
-        for (const deletedId of result.deletedEventIds) {
-          const linkedTask = currentTasks.find(
-            (t) => t.calendarEventId === deletedId
-          );
-          if (linkedTask) {
-            const taskDocPath = `households/${hid}/tasks/${linkedTask.id}`;
-            try {
-              await updateDoc(doc(db, 'households', hid, 'tasks', linkedTask.id), {
-                calendarEventId: null,
-                updatedAt: Timestamp.now(),
-              });
-            } catch (err) {
-              handleFirestoreError(err, OperationType.UPDATE, taskDocPath);
-            }
-          }
-        }
-
-        // Targeted two-way sync for linked Private Tasks on user's Primary Calendar
-        if (user?.uid) {
-          const linkedPrivateTasks = privateTasksRef.current.filter((t) =>
-            Boolean(t.calendarEventId)
-          );
-          for (const privTask of linkedPrivateTasks) {
-            if (!privTask.calendarEventId) continue;
-            const privDocPath = `userProfiles/${user.uid}/privateTasks/${privTask.id}`;
-            try {
-              const { event: primaryEv, deleted } = await getCalendarEventById(
-                token,
-                'primary',
-                privTask.calendarEventId
-              );
-              if (deleted) {
-                try {
-                  await updateDoc(
-                    doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
-                    {
-                      calendarEventId: null,
-                      updatedAt: Timestamp.now(),
-                    }
-                  );
-                } catch (err) {
-                  handleFirestoreError(err, OperationType.UPDATE, privDocPath);
-                }
-              } else if (
-                primaryEv &&
-                primaryEv.updated.getTime() > privTask.updatedAt.getTime() + 5000
-              ) {
-                const parsedMeta = parseCalendarDescription(
-                  primaryEv.description,
-                  currentSettings,
-                  currentMembers
-                );
-                try {
-                  await updateDoc(
-                    doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
-                    {
-                      title: primaryEv.summary.slice(
-                        0,
-                        VALIDATION_LIMITS.MAX_TITLE_LENGTH
-                      ),
-                      description: parsedMeta.cleanDescription.slice(
-                        0,
-                        VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-                      ),
-                      nextStep: (
-                        parsedMeta.nextStep ||
-                        privTask.nextStep ||
-                        ''
-                      ).slice(0, VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH),
-                      dueDate: Timestamp.fromDate(primaryEv.start),
-                      isAllDay: primaryEv.isAllDay,
-                      updatedAt: Timestamp.fromDate(primaryEv.updated),
-                    }
-                  );
-                } catch (err) {
-                  handleFirestoreError(err, OperationType.UPDATE, privDocPath);
-                }
-              }
-            } catch (privCalErr) {
-              if (
-                privCalErr instanceof WorkspaceApiError &&
-                (privCalErr.info.reason === 'auth_expired' ||
-                  privCalErr.info.reason === 'insufficient_scopes')
-              ) {
-                throw privCalErr;
-              }
-              console.warn(
-                'Skipped targeted Primary Calendar check for private task:',
-                privTask.id,
-                privCalErr
-              );
-            }
-          }
-        }
-
-        const nowSynced = new Date();
-        setLastCalendarSyncAt(nowSynced);
         try {
-          await updateDoc(doc(db, 'households', hid), {
-            lastCalendarSyncAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          const result = await syncCalendarEvents(token, calId, storedSyncToken);
+
+          if (result.nextSyncToken) {
+            localStorage.setItem(syncTokenStorageKey, result.nextSyncToken);
+          }
+
+          // Persist synced events & deletions to Firestore calendarCache for instant reload
+          await commitCalendarCacheSyncBatch({
+            events: result.events,
+            deletedEventIds: result.deletedEventIds,
+            existingDocs: existingCacheDocsForCal,
+            isFullWindowSync: !storedSyncToken || result.didFullWindowRecovery,
+            calendarId: calId,
+            getDocRef: (docId) =>
+              doc(db, 'households', hid, 'calendarCache', docId),
+            errorPath: `households/${hid}/calendarCache`,
           });
+
+          // Pre-index shared tasks by calendarEventId for O(1) reconciliation lookups
+          const tasksByEventId = new Map<string, HouseholdTask>();
+          for (const t of tasksRef.current) {
+            if (t.calendarEventId && !tasksByEventId.has(t.calendarEventId)) {
+              tasksByEventId.set(t.calendarEventId, t);
+            }
+          }
+          const currentSettings = settingsRef.current;
+          const currentMembers = membersRef.current;
+
+          for (const ev of result.events) {
+            const linkedTask = tasksByEventId.get(ev.id);
+            if (!linkedTask) continue;
+
+            if (ev.updated.getTime() > linkedTask.updatedAt.getTime() + 5000) {
+              const parsedMeta = parseCalendarDescription(
+                ev.description,
+                currentSettings,
+                currentMembers
+              );
+              const taskDocPath = `households/${hid}/tasks/${linkedTask.id}`;
+              try {
+                await updateDoc(doc(db, 'households', hid, 'tasks', linkedTask.id), {
+                  title: ev.summary.slice(0, VALIDATION_LIMITS.MAX_TITLE_LENGTH),
+                  description: parsedMeta.cleanDescription.slice(
+                    0,
+                    VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                  ),
+                  nextStep: (parsedMeta.nextStep || linkedTask.nextStep || '').slice(
+                    0,
+                    VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
+                  ),
+                  assignee: parsedMeta.assignee || linkedTask.assignee,
+                  dueDate: Timestamp.fromDate(ev.start),
+                  isAllDay: ev.isAllDay,
+                  updatedAt: Timestamp.fromDate(ev.updated),
+                });
+              } catch (err) {
+                handleFirestoreError(err, OperationType.UPDATE, taskDocPath);
+              }
+            }
+          }
+
+          // Unlink any tasks whose Calendar event was deleted remotely
+          for (const deletedId of result.deletedEventIds) {
+            const linkedTask = tasksByEventId.get(deletedId);
+            if (linkedTask) {
+              const taskDocPath = `households/${hid}/tasks/${linkedTask.id}`;
+              try {
+                await updateDoc(doc(db, 'households', hid, 'tasks', linkedTask.id), {
+                  calendarEventId: null,
+                  updatedAt: Timestamp.now(),
+                });
+              } catch (err) {
+                handleFirestoreError(err, OperationType.UPDATE, taskDocPath);
+              }
+            }
+          }
+
+          // Targeted two-way sync for linked Private Tasks on user's Primary Calendar
+          if (user?.uid) {
+            const linkedPrivateTasks = privateTasksRef.current.filter((t) =>
+              Boolean(t.calendarEventId)
+            );
+            for (const privTask of linkedPrivateTasks) {
+              if (!privTask.calendarEventId) continue;
+              const privDocPath = `userProfiles/${user.uid}/privateTasks/${privTask.id}`;
+              try {
+                const { event: primaryEv, deleted } = await getCalendarEventById(
+                  token,
+                  'primary',
+                  privTask.calendarEventId
+                );
+                if (deleted) {
+                  try {
+                    await updateDoc(
+                      doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
+                      {
+                        calendarEventId: null,
+                        updatedAt: Timestamp.now(),
+                      }
+                    );
+                  } catch (err) {
+                    handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+                  }
+                } else if (
+                  primaryEv &&
+                  primaryEv.updated.getTime() > privTask.updatedAt.getTime() + 5000
+                ) {
+                  const parsedMeta = parseCalendarDescription(
+                    primaryEv.description,
+                    currentSettings,
+                    currentMembers
+                  );
+                  try {
+                    await updateDoc(
+                      doc(db, 'userProfiles', user.uid, 'privateTasks', privTask.id),
+                      {
+                        title: primaryEv.summary.slice(
+                          0,
+                          VALIDATION_LIMITS.MAX_TITLE_LENGTH
+                        ),
+                        description: parsedMeta.cleanDescription.slice(
+                          0,
+                          VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
+                        ),
+                        nextStep: (
+                          parsedMeta.nextStep ||
+                          privTask.nextStep ||
+                          ''
+                        ).slice(0, VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH),
+                        dueDate: Timestamp.fromDate(primaryEv.start),
+                        isAllDay: primaryEv.isAllDay,
+                        updatedAt: Timestamp.fromDate(primaryEv.updated),
+                      }
+                    );
+                  } catch (err) {
+                    handleFirestoreError(err, OperationType.UPDATE, privDocPath);
+                  }
+                }
+              } catch (privCalErr) {
+                if (
+                  privCalErr instanceof WorkspaceApiError &&
+                  (privCalErr.info.reason === 'auth_expired' ||
+                    privCalErr.info.reason === 'insufficient_scopes')
+                ) {
+                  throw privCalErr;
+                }
+                console.warn(
+                  'Skipped targeted Primary Calendar check for private task:',
+                  privTask.id,
+                  privCalErr
+                );
+              }
+            }
+          }
+
+          const nowSynced = new Date();
+          setLastCalendarSyncAt(nowSynced);
+          try {
+            await updateDoc(doc(db, 'households', hid), {
+              lastCalendarSyncAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, `households/${hid}`);
+          }
         } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `households/${hid}`);
+          captureWorkspaceError(err, () => performCalendarSync());
+        } finally {
+          setIsSyncingCalendar(false);
         }
-      } catch (err) {
-        captureWorkspaceError(err, () => performCalendarSync());
-      } finally {
-        setIsSyncingCalendar(false);
+      };
+
+      if (mode === 'primary') {
+        await syncPrimaryCalendar();
+      } else {
+        await syncSharedCalendar();
       }
     },
     [ensureWorkspaceToken, captureWorkspaceError, user?.uid]
@@ -2747,36 +2759,22 @@ function ClayStWorkspace() {
       dueDateVal: Date
     ) => {
       const cacheDocId = sanitizeCalendarCacheDocId(eventIdToCache);
-      const eventEndDate = taskData.isAllDay
-        ? new Date(
-            dueDateVal.getFullYear(),
-            dueDateVal.getMonth(),
-            dueDateVal.getDate() + 1,
-            17,
-            0,
-            0
-          )
-        : new Date(dueDateVal.getTime() + 60 * 60 * 1000);
       try {
-        await setDoc(doc(db, 'households', hid, 'calendarCache', cacheDocId), {
-          id: cacheDocId,
-          googleEventId: eventIdToCache.slice(0, 256),
-          calendarId: sharedCalId.slice(0, 256),
-          summary: (taskData.title || '(Untitled Event)').slice(
-            0,
-            VALIDATION_LIMITS.MAX_CALENDAR_SUMMARY_LENGTH
-          ),
-          description: (taskData.description || '').slice(
-            0,
-            VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-          ),
-          start: Timestamp.fromDate(dueDateVal),
-          end: Timestamp.fromDate(eventEndDate),
-          isAllDay: Boolean(taskData.isAllDay),
-          htmlLink: null,
-          updated: Timestamp.fromDate(nowDate),
-          syncedAt: serverTimestamp(),
-        });
+        await setDoc(
+          doc(db, 'households', hid, 'calendarCache', cacheDocId),
+          buildCalendarCacheDocPayload({
+            docId: cacheDocId,
+            googleEventId: eventIdToCache,
+            calendarId: sharedCalId,
+            summary: taskData.title,
+            description: taskData.description || '',
+            start: dueDateVal,
+            end: computeEventEndDate(dueDateVal, taskData.isAllDay),
+            isAllDay: taskData.isAllDay,
+            htmlLink: null,
+            updated: nowDate,
+          })
+        );
       } catch {
         // Non-blocking cache write; next Sync Now will reconcile
       }
@@ -3687,17 +3685,24 @@ function ClayStWorkspace() {
     let added = 0;
     let updated = 0;
     let skipped = 0;
+    const existingTasksById = new Map<string, HouseholdTask>();
+    for (const t of tasks) {
+      if (!existingTasksById.has(t.id)) {
+        existingTasksById.set(t.id, t);
+      }
+    }
+    const fallbackCreatedBy =
+      user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL;
 
     for (const item of payload.tasks) {
       const cleanId = sanitizeTaskId(item.id);
-      const existing = tasks.find((t) => t.id === cleanId);
+      const existing = existingTasksById.get(cleanId);
       const incomingUpdatedAt = item.updatedAt
         ? new Date(item.updatedAt)
         : new Date();
       const incomingCreatedAt = item.createdAt
         ? new Date(item.createdAt)
         : incomingUpdatedAt;
-      const incomingDueDate = item.dueDate ? new Date(item.dueDate) : null;
 
       if (
         existing &&
@@ -3708,41 +3713,13 @@ function ClayStWorkspace() {
       }
 
       const taskDocPath = `households/${hid}/tasks/${cleanId}`;
-      const docPayload = {
-        id: cleanId,
-        title: (item.title || 'Restored Task').slice(
-          0,
-          VALIDATION_LIMITS.MAX_TITLE_LENGTH
-        ),
-        description: (item.description || '').slice(
-          0,
-          VALIDATION_LIMITS.MAX_DESCRIPTION_LENGTH
-        ),
-        nextStep: (item.nextStep || '').slice(
-          0,
-          VALIDATION_LIMITS.MAX_NEXT_STEP_LENGTH
-        ),
-        assignee: item.assignee || 'EITHER',
-        dueDate: incomingDueDate ? Timestamp.fromDate(incomingDueDate) : null,
-        isAllDay: Boolean(item.isAllDay),
-        subtasks: Array.isArray(item.subtasks)
-          ? item.subtasks.slice(0, VALIDATION_LIMITS.MAX_SUBTASKS)
-          : [],
-        attachments: Array.isArray(item.attachments)
-          ? item.attachments.slice(0, VALIDATION_LIMITS.MAX_ATTACHMENTS)
-          : [],
-        calendarEventId: item.calendarEventId || null,
-        isCompleted: Boolean(item.isCompleted),
-        createdBy:
-          existing?.createdBy ||
-          item.createdBy ||
-          user?.email?.toLowerCase() ||
-          BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
-        createdAt: existing
-          ? Timestamp.fromDate(existing.createdAt)
-          : Timestamp.fromDate(incomingCreatedAt),
-        updatedAt: Timestamp.fromDate(incomingUpdatedAt),
-      };
+      const docPayload = sanitizeBackupTaskRecord(item, {
+        cleanId,
+        fallbackCreatedBy,
+        existingTask: existing,
+        incomingCreatedAt,
+        incomingUpdatedAt,
+      });
 
       try {
         if (existing) {
@@ -3810,21 +3787,7 @@ function ClayStWorkspace() {
   // ---------------------------------------------------------------------------
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="text-center space-y-3">
-          <img
-            src="/assets/aistudio/image_04dd6c6e.png"
-            alt="Clay St logo"
-            referrerPolicy="no-referrer"
-            className="w-20 h-20 rounded-3xl mx-auto object-cover shadow-xs"
-          />
-          <div className="font-display font-semibold text-base text-[var(--text-secondary)]">
-            Warming up Clay St...
-          </div>
-        </div>
-      </div>
-    );
+    return <WorkspaceSplashScreen message="Warming up Clay St..." />;
   }
 
   // Sign-In Hero Card
@@ -3936,55 +3899,31 @@ function ClayStWorkspace() {
   // Waiting for Firestore profile & pending invite resolution
   if (!sessionResolved) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="text-center space-y-3">
-          <img
-            src="/assets/aistudio/image_04dd6c6e.png"
-            alt="Clay St logo"
-            referrerPolicy="no-referrer"
-            className="w-20 h-20 rounded-3xl mx-auto object-cover shadow-xs"
-          />
-          <div className="font-display font-semibold text-base text-[var(--text-secondary)]">
-            Checking your household membership...
-          </div>
-        </div>
-      </div>
+      <WorkspaceSplashScreen message="Checking your household membership..." />
     );
   }
 
-  // Keep OnboardingWizard visible during Step 4 completion summary or when user has no household yet
-  if (holdOnboardingSummary) {
+  // Post-Auth Routing: Pending Invites vs. Onboarding Wizard (including Step 4 summary)
+  if (
+    !holdOnboardingSummary &&
+    !activeHouseholdId &&
+    pendingUserInvites.length > 0 &&
+    !bypassInviteChoice
+  ) {
     return (
-      <OnboardingWizard
+      <InviteJoinCard
         user={user}
-        accessToken={accessToken}
-        onConnectWorkspace={() =>
-          ensureWorkspaceToken({ interactive: true, forceConsent: false })
-        }
-        onCompleteOnboarding={handleCompleteOnboarding}
-        onEnterWorkspace={() => setHoldOnboardingSummary(false)}
+        pendingInvites={pendingUserInvites}
+        urlInviteToken={urlInviteParams.token}
+        urlHouseholdId={urlInviteParams.householdId}
+        onAcceptInvite={handleAcceptInvite}
+        onStartOwnHousehold={() => setBypassInviteChoice(true)}
         onSignOut={logout}
-        onWorkspaceError={(err) => captureWorkspaceError(err)}
       />
     );
   }
 
-  // Post-Auth Routing when user is not yet in an active household
-  if (!activeHouseholdId) {
-    if (pendingUserInvites.length > 0 && !bypassInviteChoice) {
-      return (
-        <InviteJoinCard
-          user={user}
-          pendingInvites={pendingUserInvites}
-          urlInviteToken={urlInviteParams.token}
-          urlHouseholdId={urlInviteParams.householdId}
-          onAcceptInvite={handleAcceptInvite}
-          onStartOwnHousehold={() => setBypassInviteChoice(true)}
-          onSignOut={logout}
-        />
-      );
-    }
-
+  if (holdOnboardingSummary || !activeHouseholdId) {
     return (
       <OnboardingWizard
         user={user}
@@ -4003,19 +3942,7 @@ function ClayStWorkspace() {
   // Loading active household document
   if (!householdLoaded || !household) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="text-center space-y-3">
-          <img
-            src="/assets/aistudio/image_04dd6c6e.png"
-            alt="Clay St logo"
-            referrerPolicy="no-referrer"
-            className="w-20 h-20 rounded-3xl mx-auto object-cover shadow-xs"
-          />
-          <div className="font-display font-semibold text-base text-[var(--text-secondary)]">
-            Loading your household workspace...
-          </div>
-        </div>
-      </div>
+      <WorkspaceSplashScreen message="Loading your household workspace..." />
     );
   }
 

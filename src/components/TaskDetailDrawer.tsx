@@ -27,6 +27,7 @@ import {
   TaskAttachment,
 } from '../types';
 import { VALIDATION_LIMITS } from '../firebase';
+import { toLocalYyyyMmDd } from '../services/googleWorkspace';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface TaskDetailDrawerProps {
@@ -53,11 +54,79 @@ interface TaskDetailDrawerProps {
 }
 
 function toDateInputString(date: Date | null): string {
-  if (!date) return '';
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return date ? toLocalYyyyMmDd(date) : '';
+}
+
+function getCalendarMutationDialogCopy(params: {
+  title: string;
+  wasPrivate: boolean;
+  isPrivate: boolean;
+  isPrimaryMode: boolean;
+  willSync: boolean;
+  settings: HouseholdSettings;
+}): { title: string; description: string } {
+  const { title, wasPrivate, isPrivate, isPrimaryMode, willSync, settings } =
+    params;
+  const sharedCalLabel =
+    settings.sharedCalendarName ||
+    settings.sharedCalendarId ||
+    'your shared Google Calendar';
+  const isDistinctCal =
+    !isPrimaryMode && (settings.sharedCalendarId || 'primary') !== 'primary';
+  const isMovingToPrimary =
+    !wasPrivate && isPrivate && willSync && isDistinctCal;
+  const isMovingToShared =
+    wasPrivate && !isPrivate && willSync && isDistinctCal;
+
+  if (isPrimaryMode && wasPrivate !== isPrivate && willSync) {
+    return {
+      title: isPrivate
+        ? 'Make Private & Update Primary Calendar?'
+        : 'Share Task & Update Primary Calendar?',
+      description: isPrivate
+        ? `Making "${title}" private hides it from your household and keeps its linked event on your Primary Google Calendar.`
+        : `Sharing "${title}" makes it visible to your household and keeps its linked event on your Primary Google Calendar.`,
+    };
+  }
+  if (isMovingToPrimary) {
+    return {
+      title: 'Move Event to Primary Google Calendar?',
+      description: `Making "${title}" private will move its linked event from ${sharedCalLabel} to your Primary Google Calendar so other household members can no longer see it.`,
+    };
+  }
+  if (isMovingToShared) {
+    return {
+      title: 'Move Event to Shared Google Calendar?',
+      description: `Making "${title}" shared will move its linked event from your Primary Google Calendar to ${sharedCalLabel}.`,
+    };
+  }
+  if (!willSync) {
+    return {
+      title:
+        wasPrivate || isPrimaryMode
+          ? 'Remove Event from Primary Google Calendar?'
+          : 'Remove Event from Shared Google Calendar?',
+      description: `You unchecked Calendar Sync or cleared the due date. Saving will remove the linked event for "${title}" from ${
+        wasPrivate || isPrimaryMode
+          ? 'your Primary Google Calendar'
+          : sharedCalLabel
+      }.`,
+    };
+  }
+  return {
+    title:
+      isPrivate || isPrimaryMode
+        ? 'Update Primary Google Calendar Event?'
+        : 'Update Shared Google Calendar Event?',
+    description:
+      isPrivate || isPrimaryMode
+        ? `Saving changes to "${title}" will also update the linked event on your Primary Google Calendar.${
+            isPrimaryMode && !isPrivate
+              ? ' Other household members will sync this change to their Primary Calendars when they use Clay St.'
+              : ''
+          }`
+        : `Saving changes to "${title}" will also update the linked event on ${sharedCalLabel}.`,
+  };
 }
 
 function toTimeInputString(date: Date | null): string {
@@ -1045,72 +1114,29 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       />
 
       {/* Calendar Event Mutation Confirmation Dialog */}
-      {(() => {
-        const wasPrivate = Boolean(task.isPrivate);
-        const sharedCalLabel =
-          settings.sharedCalendarName ||
-          settings.sharedCalendarId ||
-          'your shared Google Calendar';
-        const isDistinctCal =
-          !isPrimaryMode &&
-          (settings.sharedCalendarId || 'primary') !== 'primary';
-        const willSync = Boolean(syncToCalendar && dueDateStr);
-        const isMovingToPrimary =
-          !wasPrivate && isPrivate && willSync && isDistinctCal;
-        const isMovingToShared =
-          wasPrivate && !isPrivate && willSync && isDistinctCal;
-
-        let confirmTitle =
-          isPrivate || isPrimaryMode
-            ? 'Update Primary Google Calendar Event?'
-            : 'Update Shared Google Calendar Event?';
-        let confirmDescription =
-          isPrivate || isPrimaryMode
-            ? `Saving changes to "${title}" will also update the linked event on your Primary Google Calendar.${
-                isPrimaryMode && !isPrivate
-                  ? ' Other household members will sync this change to their Primary Calendars when they use Clay St.'
-                  : ''
-              }`
-            : `Saving changes to "${title}" will also update the linked event on ${sharedCalLabel}.`;
-
-        if (isPrimaryMode && wasPrivate !== isPrivate && willSync) {
-          confirmTitle = isPrivate
-            ? 'Make Private & Update Primary Calendar?'
-            : 'Share Task & Update Primary Calendar?';
-          confirmDescription = isPrivate
-            ? `Making "${title}" private hides it from your household and keeps its linked event on your Primary Google Calendar.`
-            : `Sharing "${title}" makes it visible to your household and keeps its linked event on your Primary Google Calendar.`;
-        } else if (isMovingToPrimary) {
-          confirmTitle = 'Move Event to Primary Google Calendar?';
-          confirmDescription = `Making "${title}" private will move its linked event from ${sharedCalLabel} to your Primary Google Calendar so other household members can no longer see it.`;
-        } else if (isMovingToShared) {
-          confirmTitle = 'Move Event to Shared Google Calendar?';
-          confirmDescription = `Making "${title}" shared will move its linked event from your Primary Google Calendar to ${sharedCalLabel}.`;
-        } else if (!willSync) {
-          confirmTitle =
-            wasPrivate || isPrimaryMode
-              ? 'Remove Event from Primary Google Calendar?'
-              : 'Remove Event from Shared Google Calendar?';
-          confirmDescription = `You unchecked Calendar Sync or cleared the due date. Saving will remove the linked event for "${title}" from ${
-            wasPrivate || isPrimaryMode
-              ? 'your Primary Google Calendar'
-              : sharedCalLabel
-          }.`;
-        }
-
-        return (
-          <ConfirmDialog
-            isOpen={showCalendarMutationConfirm}
-            title={confirmTitle}
-            description={confirmDescription}
-            confirmLabel="Confirm & Save"
-            onCancel={() => setShowCalendarMutationConfirm(false)}
-            onConfirm={() => {
-              void executeSave();
-            }}
-          />
-        );
-      })()}
+      {showCalendarMutationConfirm &&
+        (() => {
+          const copy = getCalendarMutationDialogCopy({
+            title,
+            wasPrivate: Boolean(task.isPrivate),
+            isPrivate,
+            isPrimaryMode,
+            willSync: Boolean(syncToCalendar && dueDateStr),
+            settings,
+          });
+          return (
+            <ConfirmDialog
+              isOpen={showCalendarMutationConfirm}
+              title={copy.title}
+              description={copy.description}
+              confirmLabel="Confirm & Save"
+              onCancel={() => setShowCalendarMutationConfirm(false)}
+              onConfirm={() => {
+                void executeSave();
+              }}
+            />
+          );
+        })()}
     </>
   );
 };

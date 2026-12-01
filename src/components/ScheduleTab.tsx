@@ -19,7 +19,10 @@ import {
   HouseholdSettings,
   HouseholdTask,
 } from '../types';
-import { getAssigneeDisplayLabel } from '../services/googleWorkspace';
+import {
+  getAssigneeDisplayLabel,
+  toLocalYyyyMmDd,
+} from '../services/googleWorkspace';
 
 interface ScheduleTabProps {
   tasks: HouseholdTask[];
@@ -61,13 +64,6 @@ interface DayGroup {
   subHeading: string;
   isOverdueGroup?: boolean;
   items: AgendaItem[];
-}
-
-function getDayKey(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 export const ScheduleTab: React.FC<ScheduleTabProps> = ({
@@ -133,11 +129,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       now.getMonth(),
       now.getDate()
     );
-    const todayKey = getDayKey(todayStart);
+    const todayKey = toLocalYyyyMmDd(todayStart);
 
     const tomorrowDate = new Date(todayStart);
     tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-    const tomorrowKey = getDayKey(tomorrowDate);
+    const tomorrowKey = toLocalYyyyMmDd(tomorrowDate);
 
     const groupsMap = new Map<string, DayGroup>();
 
@@ -156,7 +152,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       }
 
       const key =
-        isPast && item.kind === 'task' ? '0000-OVERDUE' : getDayKey(itemDay);
+        isPast && item.kind === 'task'
+          ? '0000-OVERDUE'
+          : toLocalYyyyMmDd(itemDay);
 
       if (!groupsMap.has(key)) {
         if (key === '0000-OVERDUE') {

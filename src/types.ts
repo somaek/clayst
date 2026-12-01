@@ -42,15 +42,6 @@ export interface HouseholdTask {
   updatedAt: Date;
 }
 
-export interface UserProfile {
-  uid: string;
-  email: string;
-  displayName: string;
-  photoURL: string | null;
-  activeHouseholdId: string | null;
-  updatedAt: Date;
-}
-
 export interface Household {
   id: string;
   name: string;

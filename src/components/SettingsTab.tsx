@@ -53,6 +53,7 @@ import {
 } from '../services/googleWorkspace';
 import {
   buildHouseholdInviteUrl,
+  EMAIL_REGEX,
   isSilentRefreshConfigured,
   VALIDATION_LIMITS,
 } from '../firebase';
@@ -118,8 +119,6 @@ interface SettingsTabProps {
   onAppInstalled?: () => void;
 }
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   user,
   household,
@@ -150,6 +149,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onAppInstalled,
 }) => {
   const isAdmin = currentMemberRole === 'admin';
+  const savedCalendarMode: HouseholdCalendarMode =
+    household.calendarMode || 'shared';
+  const isHouseholdPrimaryMode = savedCalendarMode === 'primary';
   const adminCount = members.filter((m) => m.role === 'admin').length;
   const inviteUrl = buildHouseholdInviteUrl(household.id, household.inviteCode);
   const currentOrigin =
@@ -159,9 +161,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // Editable household configuration fields (Admin)
   const [householdName, setHouseholdName] = useState(household.name);
-  const [calendarMode, setCalendarMode] = useState<HouseholdCalendarMode>(
-    household.calendarMode || 'shared'
-  );
+  const [calendarMode, setCalendarMode] =
+    useState<HouseholdCalendarMode>(savedCalendarMode);
   const [sharedCalendarId, setSharedCalendarId] = useState(
     household.sharedCalendarId
   );
@@ -312,26 +313,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
+  const buildHouseholdConfigUpdate = (
+    overrides?: Partial<HouseholdConfigUpdate>
+  ): HouseholdConfigUpdate => ({
+    name:
+      householdName
+        .trim()
+        .slice(0, VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH) ||
+      'Clay St Home',
+    calendarMode,
+    sharedCalendarId: sharedCalendarId.trim() || 'primary',
+    sharedCalendarName:
+      sharedCalendarName.trim() ||
+      sharedCalendarId.trim() ||
+      'Primary Calendar',
+    sharedDriveFolderId: sharedDriveFolderId.trim(),
+    sharedDriveFolderName: sharedDriveFolderName.trim(),
+    autoDailyBackup,
+    ...overrides,
+  });
+
   const handleSaveHouseholdConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
     setIsSavingSettings(true);
     setSaveFeedback('');
     try {
-      await onSaveHouseholdConfig({
-        name:
-          householdName
-            .trim()
-            .slice(0, VALIDATION_LIMITS.MAX_HOUSEHOLD_NAME_LENGTH) ||
-          'Clay St Home',
-        calendarMode,
-        sharedCalendarId: sharedCalendarId.trim() || 'primary',
-        sharedCalendarName:
-          sharedCalendarName.trim() || sharedCalendarId.trim() || 'Primary Calendar',
-        sharedDriveFolderId: sharedDriveFolderId.trim(),
-        sharedDriveFolderName: sharedDriveFolderName.trim(),
-        autoDailyBackup,
-      });
+      await onSaveHouseholdConfig(buildHouseholdConfigUpdate());
       setSaveFeedback('Household settings saved.');
       setTimeout(() => setSaveFeedback(''), 3000);
     } finally {
@@ -881,8 +889,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
             <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-container)]/50">
               {pendingInvites.map((inv) => {
-                const isHouseholdPrimaryMode =
-                  (household.calendarMode || 'shared') === 'primary';
                 const needsShare =
                   (!isHouseholdPrimaryMode && !inv.calendarShared) ||
                   (Boolean(household.sharedDriveFolderId) && !inv.driveShared);
@@ -977,7 +983,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div className="text-[var(--text-secondary)]">
               Calendar:{' '}
               <span className="font-bold text-[var(--text-primary)]">
-                {(household.calendarMode || 'shared') === 'primary'
+                {isHouseholdPrimaryMode
                   ? "Uses each member's Primary Calendar"
                   : lastShareOutcome.calendarShared
                   ? 'Shared automatically'
@@ -1186,7 +1192,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   : 'All dated shared tasks sync to one shared Google Calendar visible to everyone in your household (private tasks still sync to your personal Primary Calendar).'}
               </p>
 
-              {calendarMode !== (household.calendarMode || 'shared') && (
+              {calendarMode !== savedCalendarMode && (
                 <div className="rounded-xl bg-[var(--accent-ochre-bg)] border border-[var(--accent-ochre-border)] p-3 text-sm text-[var(--text-primary)] leading-snug">
                   <span className="font-bold text-[var(--accent-ochre)]">
                     Non-destructive switch:
@@ -1372,12 +1378,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div className="rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] p-3.5 space-y-1">
               <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Calendar className="w-4 h-4 text-[var(--accent-terracotta)]" />
-                {(household.calendarMode || 'shared') === 'primary'
+                {isHouseholdPrimaryMode
                   ? 'Calendar Mode'
                   : 'Shared Calendar'}
               </div>
               <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                {(household.calendarMode || 'shared') === 'primary'
+                {isHouseholdPrimaryMode
                   ? 'Each Member’s Primary Calendar'
                   : household.sharedCalendarName || household.sharedCalendarId}
               </div>
@@ -1453,18 +1459,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) => {
                   const nextVal = e.target.checked;
                   setAutoDailyBackup(nextVal);
-                  void onSaveHouseholdConfig({
-                    name: householdName.trim() || household.name,
-                    calendarMode,
-                    sharedCalendarId: sharedCalendarId.trim() || 'primary',
-                    sharedCalendarName:
-                      sharedCalendarName.trim() ||
-                      sharedCalendarId.trim() ||
-                      'Primary Calendar',
-                    sharedDriveFolderId: sharedDriveFolderId.trim(),
-                    sharedDriveFolderName: sharedDriveFolderName.trim(),
-                    autoDailyBackup: nextVal,
-                  });
+                  void onSaveHouseholdConfig(
+                    buildHouseholdConfigUpdate({
+                      name: householdName.trim() || household.name,
+                      autoDailyBackup: nextVal,
+                    })
+                  );
                 }}
                 className="w-4 h-4 accent-[var(--accent-sage)] rounded cursor-pointer"
               />
@@ -2003,13 +2003,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       <ConfirmDialog
         isOpen={showInviteConfirm}
         title={`Invite ${inviteName.trim() || inviteEmail.trim()}${
-          (household.calendarMode || 'shared') === 'primary' &&
-          !household.sharedDriveFolderId
+          isHouseholdPrimaryMode && !household.sharedDriveFolderId
             ? '?'
             : ' & Share Google Resources?'
         }`}
         description={
-          (household.calendarMode || 'shared') === 'primary'
+          isHouseholdPrimaryMode
             ? `Clay St will invite ${inviteEmail
                 .trim()
                 .toLowerCase()} as ${
@@ -2038,8 +2037,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               } with them.`
         }
         confirmLabel={
-          (household.calendarMode || 'shared') === 'primary' &&
-          !household.sharedDriveFolderId
+          isHouseholdPrimaryMode && !household.sharedDriveFolderId
             ? 'Send Invite'
             : 'Invite & Share'
         }
@@ -2050,13 +2048,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       <ConfirmDialog
         isOpen={Boolean(pendingRetryShareInvite)}
         title={
-          (household.calendarMode || 'shared') === 'primary'
+          isHouseholdPrimaryMode
             ? 'Share Google Drive Folder?'
             : 'Share Google Calendar & Drive Folder?'
         }
         description={
           pendingRetryShareInvite
-            ? (household.calendarMode || 'shared') === 'primary'
+            ? isHouseholdPrimaryMode
               ? `Grant ${pendingRetryShareInvite.inviteeEmail} Google Drive folder access for ${household.name}?`
               : `Grant ${pendingRetryShareInvite.inviteeEmail} Google Calendar and Drive folder access for ${household.name}?`
             : ''

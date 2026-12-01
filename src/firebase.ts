@@ -63,6 +63,8 @@ export const VALIDATION_LIMITS = {
   MAX_HTML_LINK_LENGTH: 512,
 };
 
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const app = initializeApp(firebaseConfig);
 
 // Enable Firestore offline persistence with multi-tab synchronization
@@ -120,11 +122,7 @@ export const getAccessToken = (): string | null => {
   return cachedAccessToken;
 };
 
-export const getTokenExpiresAtMs = (): number | null => {
-  return cachedTokenExpiresAtMs;
-};
-
-export const setInMemoryAccessToken = (
+const setInMemoryAccessToken = (
   token: string | null,
   expiresInSeconds = 3300
 ) => {
@@ -132,7 +130,7 @@ export const setInMemoryAccessToken = (
   cachedTokenExpiresAtMs = token ? Date.now() + expiresInSeconds * 1000 : null;
 };
 
-export const clearInMemoryAccessToken = () => {
+const clearInMemoryAccessToken = () => {
   cachedAccessToken = null;
   cachedTokenExpiresAtMs = null;
 };

@@ -125,16 +125,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       });
   }, [tasks, searchQuery, ownerFilter, statusFilter, myEmailLower, settings]);
 
+  const now = new Date();
+  const todayStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+
   const formatDueLabel = (
     task: HouseholdTask
   ): { text: string; isOverdue: boolean } | null => {
     if (!task.dueDate) return null;
-    const now = new Date();
-    const todayStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate()
-    );
     const taskDay = new Date(
       task.dueDate.getFullYear(),
       task.dueDate.getMonth(),
