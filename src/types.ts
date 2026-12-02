@@ -42,11 +42,47 @@ export interface HouseholdTask {
   updatedAt: Date;
 }
 
+export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snacks';
+
+export type GroceryAisle =
+  | 'produce'
+  | 'dairy'
+  | 'meat'
+  | 'bakery'
+  | 'pantry'
+  | 'frozen'
+  | 'beverages'
+  | 'household';
+
+export interface MealPlanEntry {
+  id: string; // Deterministic `${dateKey}_${slot}`
+  dateKey: string; // YYYY-MM-DD (local date)
+  slot: MealSlot;
+  title: string;
+  ingredients: string;
+  recipeUrl: string | null;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface GroceryItem {
+  id: string;
+  name: string;
+  aisle: GroceryAisle;
+  isChecked: boolean;
+  sourceMealTitle: string | null;
+  addedBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface Household {
   id: string;
   name: string;
   createdByUid: string;
   calendarMode: HouseholdCalendarMode;
+  mealSlots?: MealSlot[];
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -96,6 +132,7 @@ export interface HouseholdSettings {
   householdId: string;
   householdName: string;
   calendarMode: HouseholdCalendarMode;
+  mealSlots?: MealSlot[];
   sharedCalendarId: string;
   sharedCalendarName: string;
   sharedDriveFolderId: string;
@@ -171,6 +208,7 @@ export interface WorkspaceShareOutcome {
 export interface BackupHouseholdSnapshot {
   name: string;
   calendarMode?: HouseholdCalendarMode;
+  mealSlots?: MealSlot[];
   sharedCalendarId: string;
   sharedCalendarName?: string;
   sharedDriveFolderId: string;
@@ -181,6 +219,29 @@ export interface BackupHouseholdSnapshot {
     displayName: string;
     role: HouseholdRole;
   }>;
+}
+
+export interface BackupMealPlanRecord {
+  id: string;
+  dateKey: string;
+  slot: MealSlot;
+  title: string;
+  ingredients: string;
+  recipeUrl: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BackupGroceryItemRecord {
+  id: string;
+  name: string;
+  aisle: GroceryAisle;
+  isChecked: boolean;
+  sourceMealTitle: string | null;
+  addedBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BackupPayload {
@@ -205,6 +266,8 @@ export interface BackupPayload {
     createdAt: string;
     updatedAt: string;
   }>;
+  mealPlans?: BackupMealPlanRecord[];
+  groceryItems?: BackupGroceryItemRecord[];
 }
 
 export interface WorkspaceErrorInfo {

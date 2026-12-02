@@ -27,6 +27,7 @@ import {
   X,
   Globe,
   Trash2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
@@ -40,8 +41,14 @@ import {
   HouseholdInvite,
   HouseholdMember,
   HouseholdRole,
+  MealSlot,
   WorkspaceShareOutcome,
 } from '../types';
+import {
+  ALL_MEAL_SLOTS,
+  MEAL_SLOT_META,
+  normalizeMealSlots,
+} from '../utils/mealsAndGroceries';
 import {
   createDriveFolder,
   createGoogleCalendar,
@@ -75,6 +82,8 @@ export interface RestoreResultSummary {
   added: number;
   updated: number;
   skipped: number;
+  mealsRestored?: number;
+  groceriesRestored?: number;
   settingsUpdated?: boolean;
   invitesCreated?: number;
 }
@@ -86,12 +95,15 @@ interface SettingsTabProps {
   invites: HouseholdInvite[];
   currentMemberRole: HouseholdRole;
   tasksCount: number;
+  mealPlansCount: number;
+  groceryItemsCount: number;
   appearance: AppearanceMode;
   hasWorkspaceToken: boolean;
   accessToken: string | null;
   isBackingUp: boolean;
   onChangeAppearance: (mode: AppearanceMode) => void;
   onSaveHouseholdConfig: (updated: HouseholdConfigUpdate) => Promise<void>;
+  onUpdateMealSlots: (slots: MealSlot[]) => Promise<void>;
   onInviteMember: (draft: {
     name: string;
     email: string;
@@ -126,12 +138,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   invites,
   currentMemberRole,
   tasksCount,
+  mealPlansCount,
+  groceryItemsCount,
   appearance,
   hasWorkspaceToken,
   accessToken,
   isBackingUp,
   onChangeAppearance,
   onSaveHouseholdConfig,
+  onUpdateMealSlots,
   onInviteMember,
   onRetryShareInvite,
   onRevokeInvite,
@@ -261,6 +276,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // Save state
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState('');
+  const [isSavingMealSlots, setIsSavingMealSlots] = useState(false);
+  const [mealSlotsFeedback, setMealSlotsFeedback] = useState('');
+
+  const activeMealSlots = normalizeMealSlots(household.mealSlots);
+
+  const handleToggleMealSlot = async (slot: MealSlot) => {
+    if (isSavingMealSlots) return;
+    const isCurrentlyOn = activeMealSlots.includes(slot);
+    if (isCurrentlyOn && activeMealSlots.length <= 1) {
+      setMealSlotsFeedback('Keep at least one meal slot enabled.');
+      window.setTimeout(() => setMealSlotsFeedback(''), 2500);
+      return;
+    }
+    const nextSlots = isCurrentlyOn
+      ? activeMealSlots.filter((s) => s !== slot)
+      : normalizeMealSlots([...activeMealSlots, slot]);
+
+    setIsSavingMealSlots(true);
+    setMealSlotsFeedback('');
+    try {
+      await onUpdateMealSlots(nextSlots);
+      setMealSlotsFeedback('Meal slots updated.');
+      window.setTimeout(() => setMealSlotsFeedback(''), 2400);
+    } finally {
+      setIsSavingMealSlots(false);
+    }
+  };
 
   useEffect(() => {
     setHouseholdName(household.name);
@@ -515,10 +557,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     try {
       const res = await onRestoreBackupPayload(payload, mode);
       const parts = [
-        `${res.added} added`,
+        `${res.added} tasks added`,
         `${res.updated} updated`,
         `${res.skipped} unchanged`,
       ];
+      if (res.mealsRestored && res.mealsRestored > 0) {
+        parts.push(`${res.mealsRestored} meals restored`);
+      }
+      if (res.groceriesRestored && res.groceriesRestored > 0) {
+        parts.push(`${res.groceriesRestored} grocery items restored`);
+      }
       if (res.settingsUpdated) parts.push('household settings restored');
       if (res.invitesCreated && res.invitesCreated > 0) {
         parts.push(`${res.invitesCreated} member invites created`);
@@ -655,6 +703,61 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       {/* 1b. Install Clay St PWA Card */}
       <PWAInstallCard pwa={pwaInstall} onInstalled={onAppInstalled} />
+
+      {/* 1c. Weekly Meal Planning Slots Card */}
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <UtensilsCrossed className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
+              <h2 className="text-lg font-display font-semibold text-[var(--text-primary)]">
+                Weekly Meal Planning Slots
+              </h2>
+            </div>
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug">
+              Choose which daily meals appear on your household&apos;s Meals
+              tab. Default is Lunch and Dinner.
+            </p>
+          </div>
+          {mealSlotsFeedback && (
+            <span className="text-sm font-bold text-[var(--accent-sage)]">
+              {mealSlotsFeedback}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {ALL_MEAL_SLOTS.map((slot) => {
+            const enabled = activeMealSlots.includes(slot);
+            const meta = MEAL_SLOT_META[slot];
+            return (
+              <button
+                key={slot}
+                type="button"
+                disabled={isSavingMealSlots}
+                onClick={() => void handleToggleMealSlot(slot)}
+                aria-pressed={enabled}
+                className={`min-h-[48px] px-3.5 py-2 rounded-xl border text-[15px] font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-60 ${
+                  enabled
+                    ? 'bg-[var(--accent-ochre-bg)] border-[var(--accent-terracotta)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-container)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span>{meta.label}</span>
+                <span
+                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                    enabled
+                      ? 'bg-[var(--accent-terracotta)] text-white dark:text-[#181412]'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-card)]'
+                  }`}
+                >
+                  {enabled && <Check className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* 2. Google Workspace OAuth Scopes Connect / Retry Card */}
       <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4">
@@ -1436,9 +1539,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               Portable JSON Backups, Restore &amp; Vercel Portability
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5 leading-snug tabular-nums">
-              {tasksCount} shared {tasksCount === 1 ? 'task' : 'tasks'} · Full
-              v2 snapshot includes household config, member roster, and shared
-              tasks (private tasks are excluded).
+              {tasksCount} shared {tasksCount === 1 ? 'task' : 'tasks'} ·{' '}
+              {mealPlansCount} planned{' '}
+              {mealPlansCount === 1 ? 'meal' : 'meals'} · {groceryItemsCount}{' '}
+              grocery {groceryItemsCount === 1 ? 'item' : 'items'} · Full
+              snapshot includes household config, member roster, shared tasks,
+              meal plans, and grocery list (private tasks are excluded).
               {household.lastBackupAt && (
                 <>
                   {' '}
@@ -1825,6 +1931,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     </div>
                     <div className="text-[var(--text-secondary)] tabular-nums">
                       Tasks: {previewPayload.tasks.length}
+                      {previewPayload.mealPlans
+                        ? ` · Meals: ${previewPayload.mealPlans.length}`
+                        : ''}
+                      {previewPayload.groceryItems
+                        ? ` · Groceries: ${previewPayload.groceryItems.length}`
+                        : ''}
                       {previewPayload.household?.members
                         ? ` · Members: ${previewPayload.household.members.length}`
                         : ''}{' '}
@@ -1916,9 +2028,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 {localPayload.version})
               </div>
               <div className="text-[var(--text-secondary)] tabular-nums">
-                {localPayload.tasks.length} tasks · Exported{' '}
-                {new Date(localPayload.exportedAt).toLocaleString()} by{' '}
-                {localPayload.exportedBy}
+                {localPayload.tasks.length} tasks
+                {localPayload.mealPlans
+                  ? ` · ${localPayload.mealPlans.length} meals`
+                  : ''}
+                {localPayload.groceryItems
+                  ? ` · ${localPayload.groceryItems.length} groceries`
+                  : ''}{' '}
+                · Exported {new Date(localPayload.exportedAt).toLocaleString()}{' '}
+                by {localPayload.exportedBy}
               </div>
               {localPayload.household && (
                 <div className="text-[var(--text-secondary)]">

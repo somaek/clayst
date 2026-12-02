@@ -29,6 +29,11 @@
    - `primaryCalendarLinks` additionally verifies `isHouseholdMember(incoming().householdId)` on `create` and locks `taskId`, `ownerUid`, and `householdId` as immutable on `update`.
 10. **Admin-Only Calendar Mode Governance (`households/{householdId}.calendarMode`)**:
     - `calendarMode` accepts only `'shared'` or `'primary'` (optional for backward compatibility, defaulting to `'shared'` in client code) and can only be updated by household Admins (Tier 1), never by standard Members (Tier 2).
+11. **Shared Household Meal Plans & Grocery List (`households/{householdId}/mealPlans/{mealId}`, `households/{householdId}/groceryItems/{itemId}`, `households/{householdId}.mealSlots`)**:
+    - Both subcollections are strictly gated by `isHouseholdMember(householdId)` and `isValidId()`.
+    - `mealSlots` on `households/{householdId}` must be a bounded list (1–4 items) containing only `['breakfast', 'lunch', 'dinner', 'snacks']`.
+    - `mealPlans` validates `dateKey` (`YYYY-MM-DD`), `slot` enum, `title` (1–200 chars), `ingredients` (0–4000 chars), optional `recipeUrl` (`^https?://.*`, max 1000 chars), and locks `id`, `dateKey`, `slot`, `createdBy`, and `createdAt` on updates.
+    - `groceryItems` validates `name` (1–200 chars), `aisle` enum (`produce|dairy|meat|bakery|pantry|frozen|beverages|household`), `isChecked` boolean, optional `sourceMealTitle` (max 200 chars), and locks `id`, `addedBy`, and `createdAt` on updates.
 
 ## 2. The "Dirty Dozen" Payloads
 
@@ -49,3 +54,5 @@
 15. **Cross-Member Primary Calendar Cache / Link Read**: Household Admin `u1` attempting `get` or `list` on partner `u2`'s `userProfiles/u2/primaryCalendarCache/ev_1` or `userProfiles/u2/primaryCalendarLinks/task_1` -> `PERMISSION_DENIED`
 16. **Primary Calendar OwnerUid Spoofing**: User `u1` attempting to create a doc in `userProfiles/u1/primaryCalendarCache/ev_1` or `primaryCalendarLinks/task_1` with `ownerUid: 'u2'` -> `PERMISSION_DENIED`
 17. **Non-Admin Calendar Mode Tampering**: Standard `member` `u2` attempting to update `calendarMode: 'primary'` on `households/h1` -> `PERMISSION_DENIED`
+18. **Outsider Meal Plan / Grocery Read & Write**: Non-member `u3` attempting `get`, `list`, or `create` on `households/h1/mealPlans/2026-12-02_dinner` or `households/h1/groceryItems/item_1` -> `PERMISSION_DENIED`
+19. **Unsafe Recipe URL / Invalid Aisle / Empty MealSlots**: Member attempting to create a meal plan with `recipeUrl: 'javascript:alert(1)'`, a grocery item with `aisle: 'unknown'`, or `mealSlots: []` -> `PERMISSION_DENIED`

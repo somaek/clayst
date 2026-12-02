@@ -176,4 +176,27 @@ export const dirtyDozenTests: SecurityTestCase[] = [
     payload: { calendarMode: 'primary' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '18. Outsider accessing household mealPlans or groceryItems is denied',
+    auth: { uid: 'u3', email: 'stranger@gmail.com', email_verified: true },
+    path: 'households/h1/mealPlans/2026-12-02_dinner',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '19. Unsafe javascript: recipeUrl or invalid grocery aisle is denied',
+    auth: { uid: 'u1', email: 'ryansyates@gmail.com', email_verified: true },
+    path: 'households/h1/mealPlans/2026-12-02_dinner',
+    operation: 'create',
+    payload: {
+      id: '2026-12-02_dinner',
+      dateKey: '2026-12-02',
+      slot: 'dinner',
+      title: 'Tacos',
+      ingredients: 'Tortillas',
+      recipeUrl: 'javascript:alert(1)',
+      createdBy: 'ryansyates@gmail.com',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

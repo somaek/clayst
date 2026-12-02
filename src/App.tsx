@@ -28,6 +28,8 @@ import {
   ShieldAlert,
   RefreshCw,
   CheckCircle2,
+  UtensilsCrossed,
+  ShoppingCart,
 } from 'lucide-react';
 import {
   buildHouseholdInviteUrl,
@@ -52,6 +54,8 @@ import {
   AppearanceMode,
   BackupPayload,
   CalendarEventItem,
+  GroceryAisle,
+  GroceryItem,
   Household,
   HouseholdCalendarMode,
   HouseholdInvite,
@@ -59,12 +63,24 @@ import {
   HouseholdRole,
   HouseholdSettings,
   HouseholdTask,
+  MealPlanEntry,
+  MealSlot,
   PendingPrimarySyncSummary,
   PrimaryCalendarLink,
   TaskAttachment,
   WorkspaceErrorInfo,
   WorkspaceShareOutcome,
 } from './types';
+import {
+  buildMealDocId,
+  inferGroceryAisle,
+  isGroceryAisle,
+  isMealSlot,
+  isSafeHttpUrl,
+  normalizeGroceryKey,
+  normalizeMealSlots,
+  parseIngredientsToGroceryLines,
+} from './utils/mealsAndGroceries';
 import {
   buildBackupPayload,
   createCalendarEvent,
@@ -86,6 +102,12 @@ import { WorkspaceErrorBanner } from './components/WorkspaceErrorBanner';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { TasksTab } from './components/TasksTab';
 import { ScheduleTab } from './components/ScheduleTab';
+import { MealPlanTab } from './components/MealPlanTab';
+import {
+  MealDetailDrawer,
+  MealDraftInput,
+} from './components/MealDetailDrawer';
+import { GroceryListTab } from './components/GroceryListTab';
 import {
   HouseholdConfigUpdate,
   RestoreResultSummary,
@@ -102,7 +124,7 @@ import { usePWAInstall } from './hooks/usePWAInstall';
 import { PWAInstallBanner } from './components/PWAInstallUI';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type NavTab = 'tasks' | 'schedule' | 'settings';
+type NavTab = 'tasks' | 'schedule' | 'meals' | 'groceries' | 'settings';
 
 interface ToastState {
   message: string;
@@ -165,6 +187,7 @@ function mapHouseholdDoc(id: string, data: any): Household {
     name: data.name || 'Clay St Home',
     createdByUid: data.createdByUid || '',
     calendarMode: data.calendarMode === 'primary' ? 'primary' : 'shared',
+    mealSlots: normalizeMealSlots(data.mealSlots),
     sharedCalendarId: data.sharedCalendarId || 'primary',
     sharedCalendarName:
       data.sharedCalendarName || data.sharedCalendarId || 'Primary Calendar',
@@ -559,6 +582,8 @@ function ClayStWorkspace() {
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [privateTasks, setPrivateTasks] = useState<HouseholdTask[]>([]);
+  const [mealPlans, setMealPlans] = useState<MealPlanEntry[]>([]);
+  const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
 
   // Navigation tab
   const [activeTab, setActiveTab] = useState<NavTab>('tasks');
@@ -567,6 +592,13 @@ function ClayStWorkspace() {
   const [selectedTask, setSelectedTask] = useState<HouseholdTask | null>(null);
   const [isNewTaskDrawer, setIsNewTaskDrawer] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  // Meal Detail Drawer state
+  const [editingMealTarget, setEditingMealTarget] = useState<{
+    dateKey: string;
+    slot: MealSlot;
+    existingMeal: MealPlanEntry | null;
+  } | null>(null);
 
   // Google Calendar & Drive state (persisted in Firestore calendarCache / user-private primaryCalendarCache)
   const [cachedCalendarDocs, setCachedCalendarDocs] = useState<
@@ -785,6 +817,10 @@ function ClayStWorkspace() {
 
   const tasksRef = useRef<HouseholdTask[]>([]);
   tasksRef.current = tasks;
+  const mealPlansRef = useRef<MealPlanEntry[]>([]);
+  mealPlansRef.current = mealPlans;
+  const groceryItemsRef = useRef<GroceryItem[]>([]);
+  groceryItemsRef.current = groceryItems;
   const privateTasksRef = useRef<HouseholdTask[]>([]);
   privateTasksRef.current = privateTasks;
   const cachedCalendarDocsRef = useRef<CachedCalendarDoc[]>([]);
@@ -1062,6 +1098,8 @@ function ClayStWorkspace() {
       setTasks([]);
       setTasksLoaded(false);
       setPrivateTasks([]);
+      setMealPlans([]);
+      setGroceryItems([]);
       setCachedCalendarDocs([]);
       setPrimaryCachedCalendarDocs([]);
       setPrimaryCalendarLinks([]);
@@ -1074,6 +1112,8 @@ function ClayStWorkspace() {
     const householdDocPath = `households/${hid}`;
     const membersColPath = `households/${hid}/members`;
     const tasksColPath = `households/${hid}/tasks`;
+    const mealPlansColPath = `households/${hid}/mealPlans`;
+    const groceryItemsColPath = `households/${hid}/groceryItems`;
     const calendarCacheColPath = `households/${hid}/calendarCache`;
 
     const unsubHousehold = onSnapshot(
@@ -1251,6 +1291,63 @@ function ClayStWorkspace() {
       }
     );
 
+    const unsubMealPlans = onSnapshot(
+      collection(db, 'households', hid, 'mealPlans'),
+      (snap) => {
+        const loaded: MealPlanEntry[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          if (!raw.dateKey || !isMealSlot(raw.slot) || !raw.title) continue;
+          loaded.push({
+            id: raw.id || d.id,
+            dateKey: String(raw.dateKey),
+            slot: raw.slot,
+            title: String(raw.title),
+            ingredients: typeof raw.ingredients === 'string' ? raw.ingredients : '',
+            recipeUrl:
+              typeof raw.recipeUrl === 'string' && isSafeHttpUrl(raw.recipeUrl)
+                ? raw.recipeUrl
+                : null,
+            createdBy: String(raw.createdBy || ''),
+            createdAt: toDateOrNull(raw.createdAt) || new Date(),
+            updatedAt: toDateOrNull(raw.updatedAt) || new Date(),
+          });
+        }
+        setMealPlans(loaded);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, mealPlansColPath);
+      }
+    );
+
+    const unsubGroceryItems = onSnapshot(
+      collection(db, 'households', hid, 'groceryItems'),
+      (snap) => {
+        const loaded: GroceryItem[] = [];
+        for (const d of snap.docs) {
+          const raw = d.data();
+          if (!raw.name) continue;
+          loaded.push({
+            id: raw.id || d.id,
+            name: String(raw.name),
+            aisle: isGroceryAisle(raw.aisle) ? raw.aisle : 'household',
+            isChecked: Boolean(raw.isChecked),
+            sourceMealTitle:
+              typeof raw.sourceMealTitle === 'string' && raw.sourceMealTitle
+                ? raw.sourceMealTitle
+                : null,
+            addedBy: String(raw.addedBy || ''),
+            createdAt: toDateOrNull(raw.createdAt) || new Date(),
+            updatedAt: toDateOrNull(raw.updatedAt) || new Date(),
+          });
+        }
+        setGroceryItems(loaded);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, groceryItemsColPath);
+      }
+    );
+
     return () => {
       unsubHousehold();
       unsubMembers();
@@ -1259,6 +1356,8 @@ function ClayStWorkspace() {
       unsubCalendarCache();
       unsubPrimaryCalendarCache();
       unsubPrimaryCalendarLinks();
+      unsubMealPlans();
+      unsubGroceryItems();
     };
   }, [authReady, user, activeHouseholdId]);
 
@@ -1557,6 +1656,105 @@ function ClayStWorkspace() {
           );
         } catch (err) {
           console.warn('Could not import task during onboarding:', cleanId, err);
+        }
+      }
+    }
+
+    // Import meal plans & grocery items if included in the onboarding .json backup
+    if (
+      payload.importedBackup?.mealPlans &&
+      payload.importedBackup.mealPlans.length > 0
+    ) {
+      for (const m of payload.importedBackup.mealPlans) {
+        if (
+          !VALIDATION_LIMITS.DATE_KEY_PATTERN.test(m.dateKey) ||
+          !isMealSlot(m.slot) ||
+          !m.title.trim()
+        ) {
+          continue;
+        }
+        const mealId = buildMealDocId(m.dateKey, m.slot);
+        const now = new Date();
+        const createdAt = m.createdAt ? new Date(m.createdAt) : now;
+        const updatedAt = m.updatedAt ? new Date(m.updatedAt) : now;
+        try {
+          await setDoc(doc(db, 'households', hid, 'mealPlans', mealId), {
+            id: mealId,
+            dateKey: m.dateKey,
+            slot: m.slot,
+            title: m.title.trim().slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH),
+            ingredients: (m.ingredients || '').slice(
+              0,
+              VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH
+            ),
+            recipeUrl:
+              m.recipeUrl && isSafeHttpUrl(m.recipeUrl)
+                ? m.recipeUrl.slice(0, VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH)
+                : null,
+            createdBy: (m.createdBy || emailLower).slice(
+              0,
+              VALIDATION_LIMITS.MAX_EMAIL_LENGTH
+            ),
+            createdAt: Timestamp.fromDate(
+              isNaN(createdAt.getTime()) ? now : createdAt
+            ),
+            updatedAt: Timestamp.fromDate(
+              isNaN(updatedAt.getTime()) ? now : updatedAt
+            ),
+          });
+        } catch (err) {
+          console.warn('Could not import meal plan during onboarding:', mealId, err);
+        }
+      }
+    }
+
+    if (
+      payload.importedBackup?.groceryItems &&
+      payload.importedBackup.groceryItems.length > 0
+    ) {
+      for (const g of payload.importedBackup.groceryItems) {
+        const cleanName = g.name
+          .trim()
+          .slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH);
+        if (!cleanName) continue;
+        const itemId =
+          g.id && VALIDATION_LIMITS.ID_PATTERN.test(g.id)
+            ? g.id.slice(0, VALIDATION_LIMITS.MAX_ID_LENGTH)
+            : generateSafeId('groc');
+        const now = new Date();
+        const createdAt = g.createdAt ? new Date(g.createdAt) : now;
+        const updatedAt = g.updatedAt ? new Date(g.updatedAt) : now;
+        try {
+          await setDoc(doc(db, 'households', hid, 'groceryItems', itemId), {
+            id: itemId,
+            name: cleanName,
+            aisle: isGroceryAisle(g.aisle)
+              ? g.aisle
+              : inferGroceryAisle(cleanName),
+            isChecked: Boolean(g.isChecked),
+            sourceMealTitle: g.sourceMealTitle
+              ? g.sourceMealTitle.slice(
+                  0,
+                  VALIDATION_LIMITS.MAX_SOURCE_MEAL_TITLE_LENGTH
+                )
+              : null,
+            addedBy: (g.addedBy || emailLower).slice(
+              0,
+              VALIDATION_LIMITS.MAX_EMAIL_LENGTH
+            ),
+            createdAt: Timestamp.fromDate(
+              isNaN(createdAt.getTime()) ? now : createdAt
+            ),
+            updatedAt: Timestamp.fromDate(
+              isNaN(updatedAt.getTime()) ? now : updatedAt
+            ),
+          });
+        } catch (err) {
+          console.warn(
+            'Could not import grocery item during onboarding:',
+            itemId,
+            err
+          );
         }
       }
     }
@@ -1910,6 +2108,362 @@ function ClayStWorkspace() {
       showToast('Household settings updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, householdDocPath);
+    }
+  };
+
+  // Update Household Meal Planning Slots (Breakfast / Lunch / Dinner / Snacks)
+  const handleUpdateMealSlots = async (slots: MealSlot[]) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const normalized = normalizeMealSlots(slots);
+    const householdDocPath = `households/${hid}`;
+    try {
+      await updateDoc(doc(db, 'households', hid), {
+        mealSlots: normalized,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Meal planning slots updated.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, householdDocPath);
+    }
+  };
+
+  // Weekly Meal Planning CRUD
+  const handleSaveMeal = async (draft: MealDraftInput) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const mealId = buildMealDocId(draft.dateKey, draft.slot);
+    const mealDocPath = `households/${hid}/mealPlans/${mealId}`;
+    const existing = mealPlans.find((m) => m.id === mealId);
+    const cleanTitle = draft.title
+      .trim()
+      .slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH);
+    const cleanIngredients = draft.ingredients
+      .trim()
+      .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH);
+    const cleanRecipeUrl =
+      draft.recipeUrl && isSafeHttpUrl(draft.recipeUrl)
+        ? draft.recipeUrl.slice(0, VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH)
+        : null;
+
+    try {
+      if (existing) {
+        await updateDoc(doc(db, 'households', hid, 'mealPlans', mealId), {
+          title: cleanTitle,
+          ingredients: cleanIngredients,
+          recipeUrl: cleanRecipeUrl,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'households', hid, 'mealPlans', mealId), {
+          id: mealId,
+          dateKey: draft.dateKey,
+          slot: draft.slot,
+          title: cleanTitle,
+          ingredients: cleanIngredients,
+          recipeUrl: cleanRecipeUrl,
+          createdBy: (
+            user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+          ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(`Saved "${cleanTitle}".`);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        existing ? OperationType.UPDATE : OperationType.CREATE,
+        mealDocPath
+      );
+    }
+  };
+
+  const handleDeleteMeal = async (meal: MealPlanEntry) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const mealDocPath = `households/${hid}/mealPlans/${meal.id}`;
+    try {
+      await deleteDoc(doc(db, 'households', hid, 'mealPlans', meal.id));
+      showToast(`Removed "${meal.title}".`, {
+        actionLabel: 'Undo',
+        onAction: () => {
+          void setDoc(doc(db, 'households', hid, 'mealPlans', meal.id), {
+            id: meal.id,
+            dateKey: meal.dateKey,
+            slot: meal.slot,
+            title: meal.title.slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH),
+            ingredients: meal.ingredients.slice(
+              0,
+              VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH
+            ),
+            recipeUrl:
+              meal.recipeUrl && isSafeHttpUrl(meal.recipeUrl)
+                ? meal.recipeUrl.slice(0, VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH)
+                : null,
+            createdBy: (
+              meal.createdBy ||
+              user?.email?.toLowerCase() ||
+              BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+            ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+            createdAt: Timestamp.fromDate(meal.createdAt),
+            updatedAt: serverTimestamp(),
+          });
+        },
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, mealDocPath);
+    }
+  };
+
+  // Grocery List CRUD & One-Click Meal Ingredient Transfer
+  const handleAddGroceryItem = async (name: string, aisle: GroceryAisle) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const cleanName = name
+      .trim()
+      .slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH);
+    if (!cleanName) return;
+
+    const itemId = generateSafeId('groc');
+    const itemDocPath = `households/${hid}/groceryItems/${itemId}`;
+    try {
+      await setDoc(doc(db, 'households', hid, 'groceryItems', itemId), {
+        id: itemId,
+        name: cleanName,
+        aisle: isGroceryAisle(aisle) ? aisle : inferGroceryAisle(cleanName),
+        isChecked: false,
+        sourceMealTitle: null,
+        addedBy: (
+          user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+        ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, itemDocPath);
+    }
+  };
+
+  const handleAddIngredientsToGroceries = async (
+    ingredientsText: string,
+    mealTitle: string
+  ): Promise<{ added: number; skipped: number }> => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return { added: 0, skipped: 0 };
+
+    const lines = parseIngredientsToGroceryLines(ingredientsText);
+    if (lines.length === 0) return { added: 0, skipped: 0 };
+
+    const existingActiveKeys = new Set(
+      groceryItems
+        .filter((i) => !i.isChecked)
+        .map((i) => normalizeGroceryKey(i.name))
+    );
+
+    const toCreate: Array<{ id: string; name: string; aisle: GroceryAisle }> =
+      [];
+    let skipped = 0;
+    for (const line of lines) {
+      const key = normalizeGroceryKey(line);
+      if (existingActiveKeys.has(key)) {
+        skipped++;
+        continue;
+      }
+      existingActiveKeys.add(key);
+      toCreate.push({
+        id: generateSafeId('groc'),
+        name: line.slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH),
+        aisle: inferGroceryAisle(line),
+      });
+    }
+
+    if (toCreate.length === 0) {
+      showToast('All ingredients are already on your Grocery List.');
+      return { added: 0, skipped };
+    }
+
+    const cleanSource = mealTitle
+      .trim()
+      .slice(0, VALIDATION_LIMITS.MAX_SOURCE_MEAL_TITLE_LENGTH);
+    const addedBy = (
+      user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+    ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH);
+
+    try {
+      const batch = writeBatch(db);
+      for (const item of toCreate) {
+        batch.set(doc(db, 'households', hid, 'groceryItems', item.id), {
+          id: item.id,
+          name: item.name,
+          aisle: item.aisle,
+          isChecked: false,
+          sourceMealTitle: cleanSource || null,
+          addedBy,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+
+      const createdIds = toCreate.map((i) => i.id);
+      const summaryMsg =
+        skipped > 0
+          ? `Added ${toCreate.length} ${
+              toCreate.length === 1 ? 'item' : 'items'
+            } to Groceries (${skipped} already on list).`
+          : `Added ${toCreate.length} ${
+              toCreate.length === 1 ? 'item' : 'items'
+            } to Groceries.`;
+
+      showToast(summaryMsg, {
+        actionLabel: 'Undo',
+        onAction: () => {
+          const undoBatch = writeBatch(db);
+          for (const id of createdIds) {
+            undoBatch.delete(doc(db, 'households', hid, 'groceryItems', id));
+          }
+          void undoBatch.commit();
+        },
+      });
+      return { added: toCreate.length, skipped };
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `households/${hid}/groceryItems`
+      );
+    }
+  };
+
+  const handleToggleGroceryItem = async (item: GroceryItem) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const itemDocPath = `households/${hid}/groceryItems/${item.id}`;
+    try {
+      await updateDoc(doc(db, 'households', hid, 'groceryItems', item.id), {
+        isChecked: !item.isChecked,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, itemDocPath);
+    }
+  };
+
+  const handleUpdateGroceryItem = async (
+    item: GroceryItem,
+    updates: { name: string; aisle: GroceryAisle }
+  ) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const cleanName = updates.name
+      .trim()
+      .slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH);
+    if (!cleanName) return;
+    const itemDocPath = `households/${hid}/groceryItems/${item.id}`;
+    try {
+      await updateDoc(doc(db, 'households', hid, 'groceryItems', item.id), {
+        name: cleanName,
+        aisle: isGroceryAisle(updates.aisle) ? updates.aisle : item.aisle,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, itemDocPath);
+    }
+  };
+
+  const handleDeleteGroceryItem = async (item: GroceryItem) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const itemDocPath = `households/${hid}/groceryItems/${item.id}`;
+    try {
+      await deleteDoc(doc(db, 'households', hid, 'groceryItems', item.id));
+      showToast(`Removed "${item.name}".`, {
+        actionLabel: 'Undo',
+        onAction: () => {
+          void setDoc(doc(db, 'households', hid, 'groceryItems', item.id), {
+            id: item.id,
+            name: item.name.slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH),
+            aisle: item.aisle,
+            isChecked: item.isChecked,
+            sourceMealTitle: item.sourceMealTitle
+              ? item.sourceMealTitle.slice(
+                  0,
+                  VALIDATION_LIMITS.MAX_SOURCE_MEAL_TITLE_LENGTH
+                )
+              : null,
+            addedBy: (
+              item.addedBy ||
+              user?.email?.toLowerCase() ||
+              BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+            ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+            createdAt: Timestamp.fromDate(item.createdAt),
+            updatedAt: serverTimestamp(),
+          });
+        },
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, itemDocPath);
+    }
+  };
+
+  const handleClearCheckedGroceries = async () => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    const checked = groceryItems.filter((i) => i.isChecked);
+    if (checked.length === 0) return;
+
+    try {
+      const batch = writeBatch(db);
+      for (const item of checked) {
+        batch.delete(doc(db, 'households', hid, 'groceryItems', item.id));
+      }
+      await batch.commit();
+      showToast(
+        `Cleared ${checked.length} checked ${
+          checked.length === 1 ? 'item' : 'items'
+        }.`,
+        {
+          actionLabel: 'Undo',
+          onAction: () => {
+            const restoreBatch = writeBatch(db);
+            for (const item of checked) {
+              restoreBatch.set(
+                doc(db, 'households', hid, 'groceryItems', item.id),
+                {
+                  id: item.id,
+                  name: item.name.slice(
+                    0,
+                    VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH
+                  ),
+                  aisle: item.aisle,
+                  isChecked: true,
+                  sourceMealTitle: item.sourceMealTitle
+                    ? item.sourceMealTitle.slice(
+                        0,
+                        VALIDATION_LIMITS.MAX_SOURCE_MEAL_TITLE_LENGTH
+                      )
+                    : null,
+                  addedBy: (
+                    item.addedBy ||
+                    user?.email?.toLowerCase() ||
+                    BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+                  ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+                  createdAt: Timestamp.fromDate(item.createdAt),
+                  updatedAt: serverTimestamp(),
+                }
+              );
+            }
+            void restoreBatch.commit();
+          },
+        }
+      );
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.DELETE,
+        `households/${hid}/groceryItems`
+      );
     }
   };
 
@@ -2601,7 +3155,9 @@ function ClayStWorkspace() {
           tasksRef.current,
           user?.email || BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
           currentHousehold,
-          membersRef.current
+          membersRef.current,
+          mealPlansRef.current,
+          groceryItemsRef.current
         );
 
         const householdDocPath = `households/${hid}`;
@@ -2615,7 +3171,7 @@ function ClayStWorkspace() {
         }
 
         showToast(
-          `Backed up ${tasksRef.current.length} tasks to Drive (${res.latestFileName} & ${res.weeklyFileName}).`
+          `Backed up ${tasksRef.current.length} tasks, ${mealPlansRef.current.length} meals, and ${groceryItemsRef.current.length} grocery items to Drive.`
         );
       } catch (err) {
         if (!isSilentAuto) {
@@ -2634,10 +3190,16 @@ function ClayStWorkspace() {
       householdRef.current,
       membersRef.current,
       tasksRef.current,
-      user?.email || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+      user?.email || BOOTSTRAPPED_LEGACY_OWNER_EMAIL,
+      mealPlansRef.current,
+      groceryItemsRef.current
     );
     const fileName = downloadBackupJsonFile(payload);
-    showToast(`Downloaded ${fileName} (${payload.tasks.length} tasks).`);
+    showToast(
+      `Downloaded ${fileName} (${payload.tasks.length} tasks, ${
+        payload.mealPlans?.length || 0
+      } meals, ${payload.groceryItems?.length || 0} groceries).`
+    );
   };
 
   // Optional automatic daily backup check while the web app is open
@@ -3621,6 +4183,9 @@ function ClayStWorkspace() {
           currentHousehold.sharedDriveFolderName,
         autoDailyBackup: Boolean(payload.household.autoDailyBackup),
       });
+      if (Array.isArray(payload.household.mealSlots)) {
+        await handleUpdateMealSlots(payload.household.mealSlots);
+      }
       settingsUpdated = true;
 
       if (user && user.email && Array.isArray(payload.household.members)) {
@@ -3740,10 +4305,210 @@ function ClayStWorkspace() {
       }
     }
 
+    let mealsRestored = 0;
+    if (Array.isArray(payload.mealPlans) && payload.mealPlans.length > 0) {
+      const existingMealsById = new Map<string, MealPlanEntry>();
+      for (const m of mealPlans) {
+        existingMealsById.set(m.id, m);
+      }
+      for (const item of payload.mealPlans) {
+        if (
+          !VALIDATION_LIMITS.DATE_KEY_PATTERN.test(item.dateKey) ||
+          !isMealSlot(item.slot) ||
+          !item.title?.trim()
+        ) {
+          continue;
+        }
+        const mealId = buildMealDocId(item.dateKey, item.slot);
+        const existingMeal = existingMealsById.get(mealId);
+        const incomingUpdatedAt = item.updatedAt
+          ? new Date(item.updatedAt)
+          : new Date();
+        const incomingCreatedAt = item.createdAt
+          ? new Date(item.createdAt)
+          : incomingUpdatedAt;
+
+        if (
+          existingMeal &&
+          existingMeal.updatedAt.getTime() >= incomingUpdatedAt.getTime()
+        ) {
+          continue;
+        }
+
+        const mealDocPath = `households/${hid}/mealPlans/${mealId}`;
+        const cleanTitle = item.title
+          .trim()
+          .slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH);
+        const cleanIngredients = (item.ingredients || '').slice(
+          0,
+          VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH
+        );
+        const cleanRecipeUrl =
+          item.recipeUrl && isSafeHttpUrl(item.recipeUrl)
+            ? item.recipeUrl.slice(0, VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH)
+            : null;
+        try {
+          if (existingMeal) {
+            await updateDoc(doc(db, 'households', hid, 'mealPlans', mealId), {
+              title: cleanTitle,
+              ingredients: cleanIngredients,
+              recipeUrl: cleanRecipeUrl,
+              updatedAt: Timestamp.fromDate(
+                isNaN(incomingUpdatedAt.getTime())
+                  ? new Date()
+                  : incomingUpdatedAt
+              ),
+            });
+          } else {
+            await setDoc(doc(db, 'households', hid, 'mealPlans', mealId), {
+              id: mealId,
+              dateKey: item.dateKey,
+              slot: item.slot,
+              title: cleanTitle,
+              ingredients: cleanIngredients,
+              recipeUrl: cleanRecipeUrl,
+              createdBy: (item.createdBy || fallbackCreatedBy).slice(
+                0,
+                VALIDATION_LIMITS.MAX_EMAIL_LENGTH
+              ),
+              createdAt: Timestamp.fromDate(
+                isNaN(incomingCreatedAt.getTime())
+                  ? new Date()
+                  : incomingCreatedAt
+              ),
+              updatedAt: Timestamp.fromDate(
+                isNaN(incomingUpdatedAt.getTime())
+                  ? new Date()
+                  : incomingUpdatedAt
+              ),
+            });
+          }
+          mealsRestored++;
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            existingMeal ? OperationType.UPDATE : OperationType.CREATE,
+            mealDocPath
+          );
+        }
+      }
+    }
+
+    let groceriesRestored = 0;
+    if (Array.isArray(payload.groceryItems) && payload.groceryItems.length > 0) {
+      const existingGroceriesById = new Map<string, GroceryItem>();
+      const existingUncheckedKeys = new Set<string>();
+      for (const g of groceryItems) {
+        existingGroceriesById.set(g.id, g);
+        if (!g.isChecked) {
+          existingUncheckedKeys.add(normalizeGroceryKey(g.name));
+        }
+      }
+      for (const item of payload.groceryItems) {
+        const cleanName = (item.name || '')
+          .trim()
+          .slice(0, VALIDATION_LIMITS.MAX_GROCERY_NAME_LENGTH);
+        if (!cleanName) continue;
+        const cleanId =
+          item.id && VALIDATION_LIMITS.ID_PATTERN.test(item.id)
+            ? item.id.slice(0, VALIDATION_LIMITS.MAX_ID_LENGTH)
+            : generateSafeId('groc');
+        const existingItem = existingGroceriesById.get(cleanId);
+        const incomingUpdatedAt = item.updatedAt
+          ? new Date(item.updatedAt)
+          : new Date();
+        const incomingCreatedAt = item.createdAt
+          ? new Date(item.createdAt)
+          : incomingUpdatedAt;
+
+        if (
+          existingItem &&
+          existingItem.updatedAt.getTime() >= incomingUpdatedAt.getTime()
+        ) {
+          continue;
+        }
+        if (
+          !existingItem &&
+          !item.isChecked &&
+          existingUncheckedKeys.has(normalizeGroceryKey(cleanName))
+        ) {
+          continue;
+        }
+
+        const itemDocPath = `households/${hid}/groceryItems/${cleanId}`;
+        const cleanAisle = isGroceryAisle(item.aisle)
+          ? item.aisle
+          : inferGroceryAisle(cleanName);
+        const cleanSource = item.sourceMealTitle
+          ? item.sourceMealTitle.slice(
+              0,
+              VALIDATION_LIMITS.MAX_SOURCE_MEAL_TITLE_LENGTH
+            )
+          : null;
+        try {
+          if (existingItem) {
+            await updateDoc(doc(db, 'households', hid, 'groceryItems', cleanId), {
+              name: cleanName,
+              aisle: cleanAisle,
+              isChecked: Boolean(item.isChecked),
+              sourceMealTitle: cleanSource,
+              updatedAt: Timestamp.fromDate(
+                isNaN(incomingUpdatedAt.getTime())
+                  ? new Date()
+                  : incomingUpdatedAt
+              ),
+            });
+          } else {
+            await setDoc(doc(db, 'households', hid, 'groceryItems', cleanId), {
+              id: cleanId,
+              name: cleanName,
+              aisle: cleanAisle,
+              isChecked: Boolean(item.isChecked),
+              sourceMealTitle: cleanSource,
+              addedBy: (item.addedBy || fallbackCreatedBy).slice(
+                0,
+                VALIDATION_LIMITS.MAX_EMAIL_LENGTH
+              ),
+              createdAt: Timestamp.fromDate(
+                isNaN(incomingCreatedAt.getTime())
+                  ? new Date()
+                  : incomingCreatedAt
+              ),
+              updatedAt: Timestamp.fromDate(
+                isNaN(incomingUpdatedAt.getTime())
+                  ? new Date()
+                  : incomingUpdatedAt
+              ),
+            });
+            if (!item.isChecked) {
+              existingUncheckedKeys.add(normalizeGroceryKey(cleanName));
+            }
+          }
+          groceriesRestored++;
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            existingItem ? OperationType.UPDATE : OperationType.CREATE,
+            itemDocPath
+          );
+        }
+      }
+    }
+
     showToast(
-      `Restore complete: ${added} added, ${updated} updated, ${skipped} unchanged.`
+      `Restore complete: ${added} added, ${updated} updated, ${skipped} unchanged${
+        mealsRestored > 0 ? `, ${mealsRestored} meals` : ''
+      }${groceriesRestored > 0 ? `, ${groceriesRestored} groceries` : ''}.`
     );
-    return { added, updated, skipped, settingsUpdated, invitesCreated };
+    return {
+      added,
+      updated,
+      skipped,
+      mealsRestored,
+      groceriesRestored,
+      settingsUpdated,
+      invitesCreated,
+    };
   };
 
   // Open new task drawer
@@ -3949,6 +4714,8 @@ function ClayStWorkspace() {
   const activeUnclaimedCount = tasks.filter(
     (t) => !t.isCompleted && t.assignee === 'EITHER'
   ).length;
+  const uncheckedGroceryCount = groceryItems.filter((g) => !g.isChecked).length;
+  const enabledMealSlots = normalizeMealSlots(household.mealSlots);
 
   const navItems: {
     id: NavTab;
@@ -3966,6 +4733,17 @@ function ClayStWorkspace() {
       id: 'schedule',
       label: 'Schedule',
       icon: Calendar,
+    },
+    {
+      id: 'meals',
+      label: 'Meals',
+      icon: UtensilsCrossed,
+    },
+    {
+      id: 'groceries',
+      label: 'Groceries',
+      icon: ShoppingCart,
+      badge: uncheckedGroceryCount > 0 ? uncheckedGroceryCount : undefined,
     },
     {
       id: 'settings',
@@ -4078,6 +4856,10 @@ function ClayStWorkspace() {
                 ? activeCalendarMode === 'primary'
                   ? 'Your Schedule'
                   : 'Shared Schedule'
+                : activeTab === 'meals'
+                ? 'Weekly Meals'
+                : activeTab === 'groceries'
+                ? 'Grocery List'
                 : 'Household Settings'}
             </span>
           </div>
@@ -4231,6 +5013,32 @@ function ClayStWorkspace() {
             />
           )}
 
+          {activeTab === 'meals' && (
+            <MealPlanTab
+              mealPlans={mealPlans}
+              enabledSlots={enabledMealSlots}
+              onOpenMealSlot={(dateKey, slot, existingMeal) =>
+                setEditingMealTarget({ dateKey, slot, existingMeal })
+              }
+              onAddMealToGroceries={(meal) =>
+                handleAddIngredientsToGroceries(meal.ingredients, meal.title)
+              }
+              onOpenMealSettings={() => setActiveTab('settings')}
+            />
+          )}
+
+          {activeTab === 'groceries' && (
+            <GroceryListTab
+              items={groceryItems}
+              onAddItem={handleAddGroceryItem}
+              onToggleItem={handleToggleGroceryItem}
+              onUpdateItem={handleUpdateGroceryItem}
+              onDeleteItem={handleDeleteGroceryItem}
+              onClearChecked={handleClearCheckedGroceries}
+              onGoToMeals={() => setActiveTab('meals')}
+            />
+          )}
+
           {activeTab === 'settings' && (
             <SettingsTab
               user={user}
@@ -4239,12 +5047,15 @@ function ClayStWorkspace() {
               invites={householdInvites}
               currentMemberRole={currentMemberRole}
               tasksCount={tasks.length}
+              mealPlansCount={mealPlans.length}
+              groceryItemsCount={groceryItems.length}
               appearance={appearance}
               hasWorkspaceToken={Boolean(accessToken)}
               accessToken={accessToken}
               isBackingUp={isBackingUp}
               onChangeAppearance={setAppearance}
               onSaveHouseholdConfig={handleSaveHouseholdConfig}
+              onUpdateMealSlots={handleUpdateMealSlots}
               onInviteMember={handleInviteMember}
               onRetryShareInvite={handleRetryShareInvite}
               onRevokeInvite={handleRevokeInvite}
@@ -4274,7 +5085,7 @@ function ClayStWorkspace() {
       {/* Mobile Fixed Bottom Navigation Bar (< md) */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] grid grid-cols-3 items-center px-2"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -4284,7 +5095,7 @@ function ClayStWorkspace() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center relative transition-colors cursor-pointer ${
+              className={`min-h-[48px] px-0.5 rounded-xl flex flex-col items-center justify-center relative transition-colors cursor-pointer ${
                 active
                   ? 'text-[var(--accent-terracotta)] font-bold'
                   : 'text-[var(--text-secondary)]'
@@ -4293,18 +5104,30 @@ function ClayStWorkspace() {
               <div className="relative">
                 <Icon className="w-5 h-5" />
                 {typeof item.badge === 'number' && (
-                  <span className="absolute -top-1.5 -right-3.5 px-1.5 py-0.5 rounded-full bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm leading-none font-bold tabular-nums">
+                  <span className="absolute -top-1.5 -right-3 px-1.5 py-0.5 rounded-full bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-xs leading-none font-bold tabular-nums">
                     {item.badge}
                   </span>
                 )}
               </div>
-              <span className="text-sm leading-tight mt-0.5 whitespace-nowrap">
+              <span className="text-[13px] sm:text-sm leading-tight mt-0.5 whitespace-nowrap tracking-tight">
                 {item.label}
               </span>
             </button>
           );
         })}
       </nav>
+
+      {/* Slide-Over Meal Detail Drawer */}
+      <MealDetailDrawer
+        isOpen={Boolean(editingMealTarget)}
+        dateKey={editingMealTarget?.dateKey || null}
+        slot={editingMealTarget?.slot || null}
+        existingMeal={editingMealTarget?.existingMeal || null}
+        onClose={() => setEditingMealTarget(null)}
+        onSaveMeal={handleSaveMeal}
+        onDeleteMeal={handleDeleteMeal}
+        onAddIngredientsToGroceries={handleAddIngredientsToGroceries}
+      />
 
       {/* Slide-Over Task Detail Drawer */}
       <TaskDetailDrawer

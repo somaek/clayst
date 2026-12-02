@@ -66,6 +66,10 @@
           "description": "Household calendar synchronization mode: shared Google Calendar or each member's Primary Google Calendar",
           "enum": ["shared", "primary"]
         },
+        "mealSlots": {
+          "type": "array",
+          "description": "Bounded list (1-4 items) of enabled daily meal planning slots from ['breakfast', 'lunch', 'dinner', 'snacks']; defaults to ['lunch', 'dinner'] when omitted"
+        },
         "sharedCalendarId": {
           "type": "string",
           "description": "Google Calendar ID used for shared two-way event sync",
@@ -711,6 +715,136 @@
         "lastSyncedTaskUpdatedAt",
         "updatedAt"
       ]
+    },
+    "MealPlan": {
+      "title": "MealPlan",
+      "description": "A shared household meal plan entry for a specific calendar day (YYYY-MM-DD) and meal slot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic document ID (${dateKey}_${slot})",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD format",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "slot": {
+          "type": "string",
+          "description": "Meal slot identifier",
+          "enum": ["breakfast", "lunch", "dinner", "snacks"]
+        },
+        "title": {
+          "type": "string",
+          "description": "Meal title",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ingredients": {
+          "type": "string",
+          "description": "Multi-line ingredients list for the meal",
+          "maxLength": 4000
+        },
+        "recipeUrl": {
+          "type": "string",
+          "description": "Optional validated http(s) recipe link",
+          "maxLength": 1000
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Email or UID of the household member who planned the meal",
+          "maxLength": 256
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "dateKey",
+        "slot",
+        "title",
+        "ingredients",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "A shared household grocery checklist item categorized by store section or aisle.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique grocery item ID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Grocery item name and optional quantity",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "aisle": {
+          "type": "string",
+          "description": "Store section or aisle grouping",
+          "enum": [
+            "produce",
+            "dairy",
+            "meat",
+            "bakery",
+            "pantry",
+            "frozen",
+            "beverages",
+            "household"
+          ]
+        },
+        "isChecked": {
+          "type": "boolean",
+          "description": "Whether the item has been picked up / checked off"
+        },
+        "sourceMealTitle": {
+          "type": "string",
+          "description": "Optional title of the planned meal that added this ingredient",
+          "maxLength": 200
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Email or UID of the household member who added the item",
+          "maxLength": 256
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "aisle",
+        "isChecked",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -732,7 +866,7 @@
     },
     "/households/{householdId}": {
       "schema": { "$ref": "#/entities/Household" },
-      "description": "Household root document storing calendar mode, shared Calendar, Drive folder, and backup settings"
+      "description": "Household root document storing calendar mode, meal slots, shared Calendar, Drive folder, and backup settings"
     },
     "/households/{householdId}/members/{memberUid}": {
       "schema": { "$ref": "#/entities/HouseholdMember" },
@@ -741,6 +875,14 @@
     "/households/{householdId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/Task" },
       "description": "Shared household tasks collection scoped to each household"
+    },
+    "/households/{householdId}/mealPlans/{mealId}": {
+      "schema": { "$ref": "#/entities/MealPlan" },
+      "description": "Shared household weekly meal plans keyed by date and meal slot"
+    },
+    "/households/{householdId}/groceryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/GroceryItem" },
+      "description": "Shared household grocery list items organized by store aisle"
     },
     "/households/{householdId}/calendarCache/{eventId}": {
       "schema": { "$ref": "#/entities/CalendarCacheEvent" },

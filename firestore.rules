@@ -80,6 +80,7 @@ service cloud.firestore {
           'name',
           'createdByUid',
           'calendarMode',
+          'mealSlots',
           'sharedCalendarId',
           'sharedCalendarName',
           'sharedDriveFolderId',
@@ -95,6 +96,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.createdByUid is string && isValidId(data.createdByUid)
         && (!('calendarMode' in data) || data.calendarMode == 'shared' || data.calendarMode == 'primary')
+        && (!('mealSlots' in data) || (data.mealSlots is list && data.mealSlots.size() >= 1 && data.mealSlots.size() <= 4 && data.mealSlots.hasOnly(['breakfast', 'lunch', 'dinner', 'snacks'])))
         && data.sharedCalendarId is string && data.sharedCalendarId.size() <= 256
         && (!('sharedCalendarName' in data) || data.sharedCalendarName == null || (data.sharedCalendarName is string && data.sharedCalendarName.size() <= 256))
         && data.sharedDriveFolderId is string && data.sharedDriveFolderId.size() <= 256
@@ -391,6 +393,71 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: MealPlan (Shared household weekly meal plan entry)
+    function isValidMealPlan(data, mealId) {
+      return data.keys().hasAll([
+          'id',
+          'dateKey',
+          'slot',
+          'title',
+          'ingredients',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'dateKey',
+          'slot',
+          'title',
+          'ingredients',
+          'recipeUrl',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == mealId && isValidId(data.id)
+        && data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.slot is string && data.slot in ['breakfast', 'lunch', 'dinner', 'snacks']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.ingredients is string && data.ingredients.size() <= 4000
+        && (!('recipeUrl' in data) || data.recipeUrl == null || (data.recipeUrl is string && data.recipeUrl.size() <= 1000 && data.recipeUrl.matches('^https?://.*')))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 256
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: GroceryItem (Shared household aisle-grouped grocery item)
+    function isValidGroceryItem(data, itemId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'aisle',
+          'isChecked',
+          'addedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'aisle',
+          'isChecked',
+          'sourceMealTitle',
+          'addedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == itemId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.aisle is string && data.aisle in ['produce', 'dairy', 'meat', 'bakery', 'pantry', 'frozen', 'beverages', 'household']
+        && data.isChecked is bool
+        && (!('sourceMealTitle' in data) || data.sourceMealTitle == null || (data.sourceMealTitle is string && data.sourceMealTitle.size() <= 200))
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 256
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Startup connectivity check path
     match /test/connection {
       allow get: if isVerifiedEmail();
@@ -565,10 +632,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Household Admin can update household configuration including calendarMode
+          // Tier 1: Household Admin can update household configuration including calendarMode and mealSlots
           (isHouseholdAdmin(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'name',
             'calendarMode',
+            'mealSlots',
             'sharedCalendarId',
             'sharedCalendarName',
             'sharedDriveFolderId',
@@ -580,8 +648,9 @@ service cloud.firestore {
             'updatedAt'
           ]))
           ||
-          // Tier 2: Standard Member can update lastBackupAt or lastCalendarSyncAt after sync/backup
+          // Tier 2: Standard Member can update mealSlots, lastBackupAt, or lastCalendarSyncAt
           (isHouseholdMember(householdId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'mealSlots',
             'lastBackupAt',
             'lastCalendarSyncAt',
             'updatedAt'
@@ -734,6 +803,77 @@ service cloud.firestore {
         allow delete: if isVerifiedEmail()
           && isValidId(householdId)
           && isValidId(eventId)
+          && isHouseholdMember(householdId);
+      }
+
+      // Shared Household Weekly Meal Plans Subcollection
+      match /mealPlans/{mealId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(mealId)
+          && isHouseholdMember(householdId);
+        allow list: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isHouseholdMember(householdId);
+        allow create: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(mealId)
+          && isValidMealPlan(incoming(), mealId)
+          && isHouseholdMember(householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(mealId)
+          && isValidMealPlan(incoming(), mealId)
+          && isHouseholdMember(householdId)
+          && incoming().id == existing().id
+          && incoming().dateKey == existing().dateKey
+          && incoming().slot == existing().slot
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'ingredients',
+            'recipeUrl',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(mealId)
+          && isHouseholdMember(householdId);
+      }
+
+      // Shared Household Grocery List Subcollection
+      match /groceryItems/{itemId} {
+        allow get: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isHouseholdMember(householdId);
+        allow list: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isHouseholdMember(householdId);
+        allow create: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming(), itemId)
+          && isHouseholdMember(householdId);
+        allow update: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming(), itemId)
+          && isHouseholdMember(householdId)
+          && incoming().id == existing().id
+          && incoming().addedBy == existing().addedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'aisle',
+            'isChecked',
+            'sourceMealTitle',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedEmail()
+          && isValidId(householdId)
+          && isValidId(itemId)
           && isHouseholdMember(householdId);
       }
     }

@@ -1,20 +1,29 @@
 import {
   AssigneeType,
+  BackupGroceryItemRecord,
+  BackupMealPlanRecord,
   BackupPayload,
   CalendarEventItem,
   CalendarListEntry,
   DriveBackupFile,
   DriveFolderEntry,
+  GroceryItem,
   Household,
   HouseholdCalendarMode,
   HouseholdMember,
   HouseholdRole,
   HouseholdSettings,
   HouseholdTask,
+  MealPlanEntry,
   TaskAttachment,
   WorkspaceErrorInfo,
   WorkspaceShareOutcome,
 } from '../types';
+import {
+  isGroceryAisle,
+  isMealSlot,
+  normalizeMealSlots,
+} from '../utils/mealsAndGroceries';
 
 export class WorkspaceApiError extends Error {
   public info: WorkspaceErrorInfo;
@@ -1005,10 +1014,12 @@ export function buildBackupPayload(
   household: Household | null,
   members: HouseholdMember[],
   tasks: HouseholdTask[],
-  exportedByEmail: string
+  exportedByEmail: string,
+  mealPlans: MealPlanEntry[] = [],
+  groceryItems: GroceryItem[] = []
 ): BackupPayload {
   return {
-    version: 2,
+    version: 3,
     householdId: household?.id || 'shared_home',
     exportedAt: new Date().toISOString(),
     exportedBy: exportedByEmail,
@@ -1016,6 +1027,7 @@ export function buildBackupPayload(
       ? {
           name: household.name,
           calendarMode: household.calendarMode || 'shared',
+          mealSlots: normalizeMealSlots(household.mealSlots),
           sharedCalendarId: household.sharedCalendarId,
           sharedCalendarName: household.sharedCalendarName,
           sharedDriveFolderId: household.sharedDriveFolderId,
@@ -1043,6 +1055,27 @@ export function buildBackupPayload(
       createdBy: t.createdBy,
       createdAt: t.createdAt.toISOString(),
       updatedAt: t.updatedAt.toISOString(),
+    })),
+    mealPlans: mealPlans.map((m) => ({
+      id: m.id,
+      dateKey: m.dateKey,
+      slot: m.slot,
+      title: m.title,
+      ingredients: m.ingredients,
+      recipeUrl: m.recipeUrl,
+      createdBy: m.createdBy,
+      createdAt: m.createdAt.toISOString(),
+      updatedAt: m.updatedAt.toISOString(),
+    })),
+    groceryItems: groceryItems.map((g) => ({
+      id: g.id,
+      name: g.name,
+      aisle: g.aisle,
+      isChecked: g.isChecked,
+      sourceMealTitle: g.sourceMealTitle,
+      addedBy: g.addedBy,
+      createdAt: g.createdAt.toISOString(),
+      updatedAt: g.updatedAt.toISOString(),
     })),
   };
 }
@@ -1075,6 +1108,68 @@ export async function parseBackupJsonFile(file: File): Promise<BackupPayload> {
     throw new Error('This JSON file is missing a valid Clay St tasks array.');
   }
 
+  const parsedMealPlans: BackupMealPlanRecord[] | undefined = Array.isArray(
+    parsed.mealPlans
+  )
+    ? parsed.mealPlans
+        .filter(
+          (m: any) =>
+            m &&
+            typeof m.dateKey === 'string' &&
+            isMealSlot(m.slot) &&
+            typeof m.title === 'string' &&
+            m.title.trim().length > 0
+        )
+        .map((m: any) => ({
+          id: String(m.id || `${m.dateKey}_${m.slot}`),
+          dateKey: String(m.dateKey),
+          slot: m.slot,
+          title: String(m.title),
+          ingredients: typeof m.ingredients === 'string' ? m.ingredients : '',
+          recipeUrl:
+            typeof m.recipeUrl === 'string' && m.recipeUrl.trim()
+              ? m.recipeUrl.trim()
+              : null,
+          createdBy: typeof m.createdBy === 'string' ? m.createdBy : '',
+          createdAt:
+            typeof m.createdAt === 'string'
+              ? m.createdAt
+              : new Date().toISOString(),
+          updatedAt:
+            typeof m.updatedAt === 'string'
+              ? m.updatedAt
+              : new Date().toISOString(),
+        }))
+    : undefined;
+
+  const parsedGroceryItems: BackupGroceryItemRecord[] | undefined = Array.isArray(
+    parsed.groceryItems
+  )
+    ? parsed.groceryItems
+        .filter(
+          (g: any) => g && typeof g.name === 'string' && g.name.trim().length > 0
+        )
+        .map((g: any) => ({
+          id: String(g.id || ''),
+          name: String(g.name),
+          aisle: isGroceryAisle(g.aisle) ? g.aisle : 'household',
+          isChecked: Boolean(g.isChecked),
+          sourceMealTitle:
+            typeof g.sourceMealTitle === 'string' && g.sourceMealTitle.trim()
+              ? g.sourceMealTitle.trim()
+              : null,
+          addedBy: typeof g.addedBy === 'string' ? g.addedBy : '',
+          createdAt:
+            typeof g.createdAt === 'string'
+              ? g.createdAt
+              : new Date().toISOString(),
+          updatedAt:
+            typeof g.updatedAt === 'string'
+              ? g.updatedAt
+              : new Date().toISOString(),
+        }))
+    : undefined;
+
   return {
     version: typeof parsed.version === 'number' ? parsed.version : 1,
     householdId: String(parsed.householdId || 'imported_household'),
@@ -1089,6 +1184,9 @@ export async function parseBackupJsonFile(file: File): Promise<BackupPayload> {
           name: String(parsed.household.name || 'Clay St Home'),
           calendarMode:
             parsed.household.calendarMode === 'primary' ? 'primary' : 'shared',
+          mealSlots: Array.isArray(parsed.household.mealSlots)
+            ? normalizeMealSlots(parsed.household.mealSlots)
+            : undefined,
           sharedCalendarId: String(parsed.household.sharedCalendarId || 'primary'),
           sharedCalendarName: String(parsed.household.sharedCalendarName || ''),
           sharedDriveFolderId: String(parsed.household.sharedDriveFolderId || ''),
@@ -1110,6 +1208,8 @@ export async function parseBackupJsonFile(file: File): Promise<BackupPayload> {
         }
       : undefined,
     tasks: parsed.tasks,
+    ...(parsedMealPlans ? { mealPlans: parsedMealPlans } : {}),
+    ...(parsedGroceryItems ? { groceryItems: parsedGroceryItems } : {}),
   };
 }
 
@@ -1189,13 +1289,17 @@ export async function runDriveBackup(
   tasks: HouseholdTask[],
   exportedByEmail: string,
   household?: Household | null,
-  members?: HouseholdMember[]
+  members?: HouseholdMember[],
+  mealPlans?: MealPlanEntry[],
+  groceryItems?: GroceryItem[]
 ): Promise<{ latestFileName: string; weeklyFileName: string }> {
   const payload = buildBackupPayload(
     household || null,
     members || [],
     tasks,
-    exportedByEmail
+    exportedByEmail,
+    mealPlans || [],
+    groceryItems || []
   );
 
   const jsonString = JSON.stringify(payload, null, 2);
