@@ -72,6 +72,7 @@ import {
   WorkspaceShareOutcome,
 } from './types';
 import {
+  MEAL_SLOT_META,
   buildMealDocId,
   inferGroceryAisle,
   isGroceryAisle,
@@ -80,6 +81,7 @@ import {
   normalizeGroceryKey,
   normalizeMealSlots,
   parseIngredientsToGroceryLines,
+  parseLocalDateKey,
 } from './utils/mealsAndGroceries';
 import {
   buildBackupPayload,
@@ -938,20 +940,24 @@ function ClayStWorkspace() {
             const memberSnap = await getDoc(
               doc(db, 'households', resolvedHid, 'members', user.uid)
             );
-            if (!memberSnap.exists()) {
+            if (!memberSnap.exists() && !memberSnap.metadata.fromCache) {
               resolvedHid = null;
               await setDoc(
                 profileRef,
                 buildUserProfilePayload(user, emailLower, displayName, null)
               );
             }
-          } catch {
-            // Permission denied means user was removed from that household
-            resolvedHid = null;
-            await setDoc(
-              profileRef,
-              buildUserProfilePayload(user, emailLower, displayName, null)
-            );
+          } catch (memberErr: any) {
+            // Only clear household if explicitly permission-denied (removed from household),
+            // never on transient offline or unavailable errors.
+            const code = String(memberErr?.code || '').toLowerCase();
+            if (code.includes('permission-denied')) {
+              resolvedHid = null;
+              await setDoc(
+                profileRef,
+                buildUserProfilePayload(user, emailLower, displayName, null)
+              );
+            }
           }
         }
 
@@ -1060,13 +1066,19 @@ function ClayStWorkspace() {
         // 3. Query pending invites addressed to this verified email if not yet in a household
         let matchedInvites: HouseholdInvite[] = [];
         if (!resolvedHid) {
-          const inviteQuery = query(
-            collection(db, 'householdInvites'),
-            where('inviteeEmail', '==', emailLower),
-            where('status', '==', 'pending')
-          );
-          const invSnap = await getDocs(inviteQuery);
-          matchedInvites = invSnap.docs.map((d) => mapInviteDoc(d.id, d.data()));
+          try {
+            const inviteQuery = query(
+              collection(db, 'householdInvites'),
+              where('inviteeEmail', '==', emailLower),
+              where('status', '==', 'pending')
+            );
+            const invSnap = await getDocs(inviteQuery);
+            matchedInvites = invSnap.docs.map((d) =>
+              mapInviteDoc(d.id, d.data())
+            );
+          } catch (invErr) {
+            console.warn('Pending invite lookup skipped while offline:', invErr);
+          }
         }
 
         if (!cancelled) {
@@ -1074,9 +1086,18 @@ function ClayStWorkspace() {
           setPendingUserInvites(matchedInvites);
           setSessionResolved(true);
         }
-      } catch (err) {
+      } catch (err: any) {
         if (!cancelled) {
-          console.error('Failed to resolve household session:', err);
+          const code = String(err?.code || '').toLowerCase();
+          const msg = String(err?.message || '').toLowerCase();
+          if (code.includes('unavailable') || msg.includes('offline')) {
+            console.warn(
+              'Firestore session check running in offline mode:',
+              err
+            );
+          } else {
+            console.error('Failed to resolve household session:', err);
+          }
           setSessionResolved(true);
         }
       }
@@ -2213,6 +2234,154 @@ function ClayStWorkspace() {
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, mealDocPath);
+    }
+  };
+
+  // Atomic Move, Swap, or Duplicate Meal across slots/days with 1-click Undo
+  const handleRelocateMeal = async (
+    sourceMeal: MealPlanEntry,
+    targetDateKey: string,
+    targetSlot: MealSlot,
+    mode: 'move' | 'copy' = 'move'
+  ) => {
+    const hid = activeHouseholdIdRef.current;
+    if (!hid) return;
+    if (sourceMeal.dateKey === targetDateKey && sourceMeal.slot === targetSlot) {
+      return;
+    }
+
+    const sourceId = buildMealDocId(sourceMeal.dateKey, sourceMeal.slot);
+    const targetId = buildMealDocId(targetDateKey, targetSlot);
+    const targetExisting =
+      mealPlansRef.current.find(
+        (m) =>
+          m.id === targetId ||
+          (m.dateKey === targetDateKey && m.slot === targetSlot)
+      ) || null;
+
+    const fallbackCreator = (
+      user?.email?.toLowerCase() || BOOTSTRAPPED_LEGACY_OWNER_EMAIL
+    ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH);
+
+    const buildFirestoreMealPayload = (
+      entry: MealPlanEntry,
+      destDateKey: string,
+      destSlot: MealSlot,
+      existingDocAtDest?: MealPlanEntry | null
+    ) => {
+      const destId = buildMealDocId(destDateKey, destSlot);
+      return {
+        id: destId,
+        dateKey: destDateKey,
+        slot: destSlot,
+        title: entry.title
+          .trim()
+          .slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH),
+        ingredients: (entry.ingredients || '')
+          .trim()
+          .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH),
+        recipeUrl:
+          entry.recipeUrl && isSafeHttpUrl(entry.recipeUrl)
+            ? entry.recipeUrl.slice(0, VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH)
+            : null,
+        createdBy: (
+          existingDocAtDest?.createdBy ||
+          entry.createdBy ||
+          fallbackCreator
+        ).slice(0, VALIDATION_LIMITS.MAX_EMAIL_LENGTH),
+        createdAt: existingDocAtDest?.createdAt
+          ? Timestamp.fromDate(existingDocAtDest.createdAt)
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+    };
+
+    const targetDayLabel = parseLocalDateKey(targetDateKey).toLocaleDateString(
+      undefined,
+      { weekday: 'short', month: 'short', day: 'numeric' }
+    );
+    const targetSlotLabel = MEAL_SLOT_META[targetSlot].label;
+
+    try {
+      const batch = writeBatch(db);
+      const sourceRef = doc(db, 'households', hid, 'mealPlans', sourceId);
+      const targetRef = doc(db, 'households', hid, 'mealPlans', targetId);
+
+      // Write source meal into target slot
+      batch.set(
+        targetRef,
+        buildFirestoreMealPayload(
+          sourceMeal,
+          targetDateKey,
+          targetSlot,
+          targetExisting
+        )
+      );
+
+      if (mode === 'move') {
+        if (targetExisting) {
+          // Swap: place targetExisting meal into source slot
+          batch.set(
+            sourceRef,
+            buildFirestoreMealPayload(
+              targetExisting,
+              sourceMeal.dateKey,
+              sourceMeal.slot,
+              sourceMeal
+            )
+          );
+        } else {
+          // Move to empty slot: remove source slot document
+          batch.delete(sourceRef);
+        }
+      }
+
+      await batch.commit();
+
+      const toastMessage =
+        mode === 'copy'
+          ? `Duplicated "${sourceMeal.title}" to ${targetDayLabel} ${targetSlotLabel}.`
+          : targetExisting
+          ? `Swapped "${sourceMeal.title}" ↔ "${targetExisting.title}".`
+          : `Moved "${sourceMeal.title}" to ${targetDayLabel} ${targetSlotLabel}.`;
+
+      showToast(toastMessage, {
+        actionLabel: 'Undo',
+        onAction: () => {
+          const undoBatch = writeBatch(db);
+          // Restore source slot
+          undoBatch.set(
+            sourceRef,
+            buildFirestoreMealPayload(
+              sourceMeal,
+              sourceMeal.dateKey,
+              sourceMeal.slot,
+              sourceMeal
+            )
+          );
+          // Restore target slot
+          if (targetExisting) {
+            undoBatch.set(
+              targetRef,
+              buildFirestoreMealPayload(
+                targetExisting,
+                targetExisting.dateKey,
+                targetExisting.slot,
+                targetExisting
+              )
+            );
+          } else {
+            undoBatch.delete(targetRef);
+          }
+          void undoBatch.commit();
+        },
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `households/${hid}/mealPlans/${targetId}`
+      );
     }
   };
 
@@ -5020,6 +5189,7 @@ function ClayStWorkspace() {
               onOpenMealSlot={(dateKey, slot, existingMeal) =>
                 setEditingMealTarget({ dateKey, slot, existingMeal })
               }
+              onRelocateMeal={handleRelocateMeal}
               onAddMealToGroceries={(meal) =>
                 handleAddIngredientsToGroceries(meal.ingredients, meal.title)
               }
@@ -5123,9 +5293,11 @@ function ClayStWorkspace() {
         dateKey={editingMealTarget?.dateKey || null}
         slot={editingMealTarget?.slot || null}
         existingMeal={editingMealTarget?.existingMeal || null}
+        enabledSlots={enabledMealSlots}
         onClose={() => setEditingMealTarget(null)}
         onSaveMeal={handleSaveMeal}
         onDeleteMeal={handleDeleteMeal}
+        onRelocateMeal={handleRelocateMeal}
         onAddIngredientsToGroceries={handleAddIngredientsToGroceries}
       />
 

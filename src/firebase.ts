@@ -10,6 +10,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  setLogLevel,
   doc,
   getDocFromServer,
 } from 'firebase/firestore';
@@ -73,10 +74,15 @@ export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const app = initializeApp(firebaseConfig);
 
-// Enable Firestore offline persistence with multi-tab synchronization
+// Suppress internal @firebase/firestore transient WebChannel/offline console.error noise;
+// structured permission and application errors are logged explicitly via handleFirestoreError.
+setLogLevel('silent');
+
+// Enable Firestore offline persistence with multi-tab synchronization and auto long-polling fallback
 export const db = initializeFirestore(
   app,
   {
+    experimentalAutoDetectLongPolling: true,
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager(),
     }),

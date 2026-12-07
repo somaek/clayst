@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   ExternalLink,
@@ -8,11 +8,15 @@ import {
   AlertCircle,
   Link2,
   UtensilsCrossed,
+  ArrowLeftRight,
+  Copy,
 } from 'lucide-react';
 import { MealPlanEntry, MealSlot } from '../types';
 import { VALIDATION_LIMITS } from '../firebase';
 import {
   MEAL_SLOT_META,
+  formatLocalDateKey,
+  getWeekDays,
   isSafeHttpUrl,
   normalizeRecipeUrl,
   parseIngredientsToGroceryLines,
@@ -32,9 +36,16 @@ interface MealDetailDrawerProps {
   dateKey: string | null;
   slot: MealSlot | null;
   existingMeal: MealPlanEntry | null;
+  enabledSlots: MealSlot[];
   onClose: () => void;
   onSaveMeal: (draft: MealDraftInput) => Promise<void>;
   onDeleteMeal: (meal: MealPlanEntry) => Promise<void>;
+  onRelocateMeal: (
+    sourceMeal: MealPlanEntry,
+    targetDateKey: string,
+    targetSlot: MealSlot,
+    mode: 'move' | 'copy'
+  ) => Promise<void>;
   onAddIngredientsToGroceries: (
     ingredientsText: string,
     mealTitle: string
@@ -46,9 +57,11 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
   dateKey,
   slot,
   existingMeal,
+  enabledSlots,
   onClose,
   onSaveMeal,
   onDeleteMeal,
+  onRelocateMeal,
   onAddIngredientsToGroceries,
 }) => {
   const [title, setTitle] = useState('');
@@ -58,7 +71,18 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isAddingGroceries, setIsAddingGroceries] = useState(false);
   const [justAddedCount, setJustAddedCount] = useState<number | null>(null);
+
+  // Move / Duplicate panel state inside drawer
+  const [showRelocatePanel, setShowRelocatePanel] = useState(false);
+  const [targetDateKey, setTargetDateKey] = useState('');
+  const [targetSlot, setTargetSlot] = useState<MealSlot>('dinner');
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const upcomingDays = useMemo(() => {
+    const thisWeek = getWeekDays(0).days;
+    const nextWeek = getWeekDays(1).days;
+    return [...thisWeek, ...nextWeek];
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,6 +91,16 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
     setRecipeUrlInput(existingMeal?.recipeUrl || '');
     setErrorMsg('');
     setJustAddedCount(null);
+    setShowRelocatePanel(false);
+
+    if (dateKey && slot) {
+      const currentDay = parseLocalDateKey(dateKey);
+      const nextDay = new Date(currentDay);
+      nextDay.setDate(currentDay.getDate() + 1);
+      setTargetDateKey(formatLocalDateKey(nextDay));
+      setTargetSlot(slot);
+    }
+
     const timer = window.setTimeout(() => {
       titleInputRef.current?.focus();
     }, 60);
@@ -98,6 +132,22 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
     Boolean(recipeUrlInput.trim()) &&
     !liveNormalizedUrl.error &&
     isSafeHttpUrl(liveNormalizedUrl.url);
+
+  const buildCurrentMealSnapshot = (): MealPlanEntry | null => {
+    if (!existingMeal) return null;
+    const cleanTitle =
+      title.trim().slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH) ||
+      existingMeal.title;
+    const urlCheck = normalizeRecipeUrl(recipeUrlInput);
+    return {
+      ...existingMeal,
+      title: cleanTitle,
+      ingredients: ingredients
+        .trim()
+        .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH),
+      recipeUrl: urlCheck.error ? existingMeal.recipeUrl : urlCheck.url,
+    };
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,7 +197,6 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
 
     setIsAddingGroceries(true);
     try {
-      // If a title is filled in, save any unsaved meal edits at the same time so nothing is lost
       const cleanTitle = title
         .trim()
         .slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH);
@@ -180,6 +229,27 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
       );
     } finally {
       setIsAddingGroceries(false);
+    }
+  };
+
+  const handleRelocateFromDrawer = async (mode: 'move' | 'copy') => {
+    const snapshot = buildCurrentMealSnapshot();
+    if (!snapshot) return;
+    if (targetDateKey === dateKey && targetSlot === slot) {
+      setErrorMsg('Choose a different day or meal slot.');
+      return;
+    }
+    setErrorMsg('');
+    setIsSaving(true);
+    try {
+      await onRelocateMeal(snapshot, targetDateKey, targetSlot, mode);
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Could not relocate meal.'
+      );
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -370,6 +440,95 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
               )}
             </div>
           </div>
+
+          {/* Move / Swap / Duplicate to Another Day & Slot */}
+          {existingMeal && (
+            <div className="rounded-xl bg-[var(--bg-container)]/60 border border-[var(--border-subtle)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <ArrowLeftRight className="w-4 h-4 text-[var(--accent-terracotta)]" />
+                  Move, Swap, or Duplicate Meal
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowRelocatePanel((prev) => !prev)}
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-sm font-bold text-[var(--accent-terracotta)] cursor-pointer whitespace-nowrap"
+                >
+                  {showRelocatePanel ? 'Hide' : 'Choose Day & Slot'}
+                </button>
+              </div>
+
+              {showRelocatePanel && (
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                        Target Day
+                      </label>
+                      <select
+                        value={targetDateKey}
+                        onChange={(e) => setTargetDateKey(e.target.value)}
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-1.5 text-sm font-semibold text-[var(--text-primary)]"
+                      >
+                        {upcomingDays.map((d) => (
+                          <option key={d.dateKey} value={d.dateKey}>
+                            {d.dayName}, {d.monthDayLabel}
+                            {d.isToday ? ' (Today)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                        Target Meal Slot
+                      </label>
+                      <select
+                        value={targetSlot}
+                        onChange={(e) =>
+                          setTargetSlot(e.target.value as MealSlot)
+                        }
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-1.5 text-sm font-semibold text-[var(--text-primary)]"
+                      >
+                        {enabledSlots.map((s) => (
+                          <option key={s} value={s}>
+                            {MEAL_SLOT_META[s].label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        isSaving ||
+                        (targetDateKey === dateKey && targetSlot === slot)
+                      }
+                      onClick={() => void handleRelocateFromDrawer('move')}
+                      className="flex-1 min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      <ArrowLeftRight className="w-4 h-4" />
+                      Move / Swap Here
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        isSaving ||
+                        (targetDateKey === dateKey && targetSlot === slot)
+                      }
+                      onClick={() => void handleRelocateFromDrawer('copy')}
+                      className="flex-1 min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--accent-sage)] text-sm font-bold text-[var(--accent-sage)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      <Copy className="w-4 h-4" />
+                      Duplicate Copy
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </form>
 
         {/* Footer Actions */}
