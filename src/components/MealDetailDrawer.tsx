@@ -10,6 +10,9 @@ import {
   UtensilsCrossed,
   ArrowLeftRight,
   Copy,
+  Loader2,
+  Download,
+  FileText,
 } from 'lucide-react';
 import { MealPlanEntry, MealSlot } from '../types';
 import { VALIDATION_LIMITS } from '../firebase';
@@ -18,10 +21,15 @@ import {
   formatLocalDateKey,
   getWeekDays,
   isSafeHttpUrl,
+  normalizeGroceryKey,
   normalizeRecipeUrl,
   parseIngredientsToGroceryLines,
   parseLocalDateKey,
 } from '../utils/mealsAndGroceries';
+import {
+  ScrapedRecipeResult,
+  extractIngredientsFromRawText,
+} from '../utils/recipeScraper';
 
 export interface MealDraftInput {
   dateKey: string;
@@ -72,11 +80,28 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
   const [isAddingGroceries, setIsAddingGroceries] = useState(false);
   const [justAddedCount, setJustAddedCount] = useState<number | null>(null);
 
+  // Recipe URL scraper & Raw Text extractor states
+  const [isScrapingUrl, setIsScrapingUrl] = useState(false);
+  const [scrapeStatusMsg, setScrapeStatusMsg] = useState<{
+    type: 'success' | 'warning';
+    text: string;
+  } | null>(null);
+  const [lastScrapedLines, setLastScrapedLines] = useState<string[] | null>(
+    null
+  );
+  const [wasAppendedToExisting, setWasAppendedToExisting] = useState(false);
+  const [showRawTextExtractor, setShowRawTextExtractor] = useState(false);
+  const [rawRecipeText, setRawRecipeText] = useState('');
+
   // Move / Duplicate panel state inside drawer
   const [showRelocatePanel, setShowRelocatePanel] = useState(false);
   const [targetDateKey, setTargetDateKey] = useState('');
   const [targetSlot, setTargetSlot] = useState<MealSlot>('dinner');
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const latestTitleRef = useRef(title);
+  latestTitleRef.current = title;
+  const latestIngredientsRef = useRef(ingredients);
+  latestIngredientsRef.current = ingredients;
 
   const upcomingDays = useMemo(() => {
     const thisWeek = getWeekDays(0).days;
@@ -92,6 +117,12 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
     setErrorMsg('');
     setJustAddedCount(null);
     setShowRelocatePanel(false);
+    setIsScrapingUrl(false);
+    setScrapeStatusMsg(null);
+    setLastScrapedLines(null);
+    setWasAppendedToExisting(false);
+    setShowRawTextExtractor(false);
+    setRawRecipeText('');
 
     if (dateKey && slot) {
       const currentDay = parseLocalDateKey(dateKey);
@@ -132,6 +163,191 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
     Boolean(recipeUrlInput.trim()) &&
     !liveNormalizedUrl.error &&
     isSafeHttpUrl(liveNormalizedUrl.url);
+
+  const applyExtractedRecipe = (
+    extractedTitle: string | null,
+    extractedLines: string[],
+    sourceLabel: string
+  ) => {
+    let titleFilled = false;
+    if (extractedTitle && !latestTitleRef.current.trim()) {
+      const cleanT = extractedTitle
+        .trim()
+        .slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH);
+      if (cleanT) {
+        setTitle(cleanT);
+        titleFilled = true;
+      }
+    }
+
+    const currentLines = parseIngredientsToGroceryLines(
+      latestIngredientsRef.current
+    );
+
+    if (currentLines.length === 0) {
+      const joined = extractedLines
+        .join('\n')
+        .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH);
+      setIngredients(joined);
+      setLastScrapedLines(extractedLines);
+      setWasAppendedToExisting(false);
+      setScrapeStatusMsg({
+        type: 'success',
+        text: `Imported ${extractedLines.length} ${
+          extractedLines.length === 1 ? 'ingredient' : 'ingredients'
+        }${titleFilled ? ' and meal title' : ''} (${sourceLabel}).`,
+      });
+    } else {
+      const existingKeys = new Set(
+        currentLines.map((l) => normalizeGroceryKey(l))
+      );
+      const newUnique = extractedLines.filter(
+        (l) => !existingKeys.has(normalizeGroceryKey(l))
+      );
+      const merged = [...currentLines, ...newUnique]
+        .join('\n')
+        .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH);
+      setIngredients(merged);
+      setLastScrapedLines(extractedLines);
+      setWasAppendedToExisting(true);
+      setScrapeStatusMsg({
+        type: 'success',
+        text:
+          newUnique.length > 0
+            ? `Added ${newUnique.length} new ${
+                newUnique.length === 1 ? 'ingredient' : 'ingredients'
+              } (${sourceLabel}).`
+            : `All ${extractedLines.length} scraped ingredients are already listed.`,
+      });
+    }
+  };
+
+  const handleReplaceWithLastScraped = () => {
+    if (!lastScrapedLines || lastScrapedLines.length === 0) return;
+    setIngredients(
+      lastScrapedLines
+        .join('\n')
+        .slice(0, VALIDATION_LIMITS.MAX_MEAL_INGREDIENTS_LENGTH)
+    );
+    setWasAppendedToExisting(false);
+    setScrapeStatusMsg({
+      type: 'success',
+      text: `Replaced ingredients with ${lastScrapedLines.length} scraped items.`,
+    });
+  };
+
+  const handleScrapeRecipeUrl = async (overrideUrl?: string) => {
+    const rawCandidate =
+      typeof overrideUrl === 'string' ? overrideUrl : recipeUrlInput;
+    const normalized = normalizeRecipeUrl(rawCandidate);
+    if (normalized.error || !normalized.url) {
+      setScrapeStatusMsg({
+        type: 'warning',
+        text: normalized.error || 'Enter a valid https:// recipe link first.',
+      });
+      return;
+    }
+
+    setErrorMsg('');
+    setIsScrapingUrl(true);
+    setScrapeStatusMsg(null);
+
+    try {
+      const response = await fetch('/api/scrape-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: normalized.url }),
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'Direct URL scraping is unavailable. Paste the recipe text below to extract ingredients.'
+        );
+      }
+
+      const data = (await response.json()) as ScrapedRecipeResult & {
+        error?: string;
+      };
+
+      if (!response.ok || !Array.isArray(data.ingredients) || data.ingredients.length === 0) {
+        // Still auto-fill blank title if the page title was found
+        if (data?.title && !latestTitleRef.current.trim()) {
+          setTitle(
+            data.title.trim().slice(0, VALIDATION_LIMITS.MAX_MEAL_TITLE_LENGTH)
+          );
+        }
+        setShowRawTextExtractor(true);
+        setScrapeStatusMsg({
+          type: 'warning',
+          text:
+            data?.error ||
+            'Could not auto-scrape ingredients from that link. Paste the recipe text below to extract them.',
+        });
+        return;
+      }
+
+      const methodLabel =
+        data.method === 'json-ld'
+          ? 'Schema.org recipe data'
+          : data.method === 'microdata'
+          ? 'HTML recipe card'
+          : 'ingredient rules';
+
+      applyExtractedRecipe(data.title, data.ingredients, methodLabel);
+    } catch (err) {
+      setShowRawTextExtractor(true);
+      setScrapeStatusMsg({
+        type: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not reach that recipe site. Paste the recipe text below to extract ingredients.',
+      });
+    } finally {
+      setIsScrapingUrl(false);
+    }
+  };
+
+  const handleRecipeUrlPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pastedText = e.clipboardData?.getData('text')?.trim() || '';
+    if (!pastedText) return;
+
+    // Only auto-scrape if the input is being replaced or is empty with a valid URL
+    const check = normalizeRecipeUrl(pastedText);
+    if (!check.error && check.url && isSafeHttpUrl(check.url)) {
+      window.setTimeout(() => {
+        void handleScrapeRecipeUrl(check.url!);
+      }, 40);
+    }
+  };
+
+  const handleExtractFromPastedText = () => {
+    if (!rawRecipeText.trim()) {
+      setScrapeStatusMsg({
+        type: 'warning',
+        text: 'Paste recipe text into the box first.',
+      });
+      return;
+    }
+
+    const result = extractIngredientsFromRawText(rawRecipeText);
+    if (result.ingredients.length === 0) {
+      setScrapeStatusMsg({
+        type: 'warning',
+        text: 'No ingredient measurements or list items detected in that text.',
+      });
+      return;
+    }
+
+    applyExtractedRecipe(
+      result.title,
+      result.ingredients,
+      'pasted recipe text'
+    );
+    setRawRecipeText('');
+    setShowRawTextExtractor(false);
+  };
 
   const buildCurrentMealSnapshot = (): MealPlanEntry | null => {
     if (!existingMeal) return null;
@@ -346,23 +562,180 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
             />
           </div>
 
-          {/* Ingredients Box */}
+          {/* Recipe Link + Auto-Scraper */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label
-                htmlFor="meal-ingredients-input"
+                htmlFor="meal-recipe-url-input"
                 className="text-sm font-bold text-[var(--text-secondary)]"
               >
-                Ingredients
+                Recipe Link (Optional)
               </label>
-              <span className="text-sm text-[var(--text-muted)] tabular-nums">
-                {parsedIngredients.length === 0
-                  ? 'One item per line'
-                  : `${parsedIngredients.length} ${
-                      parsedIngredients.length === 1 ? 'item' : 'items'
-                    } ready`}
+              <span className="text-sm text-[var(--text-muted)]">
+                Auto-scrapes on paste
               </span>
             </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Link2 className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="meal-recipe-url-input"
+                  type="text"
+                  inputMode="url"
+                  maxLength={VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH}
+                  value={recipeUrlInput}
+                  onChange={(e) => setRecipeUrlInput(e.target.value)}
+                  onPaste={handleRecipeUrlPaste}
+                  placeholder="Paste recipe URL to scrape ingredients..."
+                  className="w-full min-h-[44px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] focus:border-[var(--accent-terracotta)] focus:outline-none pl-9 pr-3 py-2 text-[15px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isScrapingUrl || !recipeUrlInput.trim()}
+                  onClick={() => void handleScrapeRecipeUrl()}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45"
+                  title="Scrape ingredients and title from recipe URL"
+                >
+                  {isScrapingUrl ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Scraping...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      Fetch Ingredients
+                    </>
+                  )}
+                </button>
+
+                {canOpenPreviewLink && liveNormalizedUrl.url && (
+                  <a
+                    href={liveNormalizedUrl.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open recipe in new tab"
+                    className="min-h-[44px] px-3 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--accent-terracotta)] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    Open
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {isScrapingUrl && (
+              <div className="mt-2 text-sm font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-terracotta)] shrink-0" />
+                <span>Scraping recipe page for ingredients...</span>
+              </div>
+            )}
+
+            {!isScrapingUrl && scrapeStatusMsg && (
+              <div
+                className={`mt-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2 ${
+                  scrapeStatusMsg.type === 'success'
+                    ? 'text-[var(--accent-sage)]'
+                    : 'text-[var(--accent-terracotta)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {scrapeStatusMsg.type === 'success' ? (
+                    <Check className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{scrapeStatusMsg.text}</span>
+                </span>
+
+                {wasAppendedToExisting &&
+                  lastScrapedLines &&
+                  lastScrapedLines.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleReplaceWithLastScraped}
+                      className="text-sm font-bold text-[var(--accent-terracotta)] underline cursor-pointer whitespace-nowrap"
+                    >
+                      Replace existing instead
+                    </button>
+                  )}
+              </div>
+            )}
+          </div>
+
+          {/* Ingredients Box + Pasted Recipe Text Extractor */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="meal-ingredients-input"
+                  className="text-sm font-bold text-[var(--text-secondary)]"
+                >
+                  Ingredients
+                </label>
+                <span className="text-sm text-[var(--text-muted)] tabular-nums">
+                  ·{' '}
+                  {parsedIngredients.length === 0
+                    ? 'One item per line'
+                    : `${parsedIngredients.length} ${
+                        parsedIngredients.length === 1 ? 'item' : 'items'
+                      } ready`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowRawTextExtractor((prev) => !prev)}
+                className="text-sm font-bold text-[var(--accent-terracotta)] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {showRawTextExtractor
+                  ? 'Hide text extractor'
+                  : 'Extract from pasted text'}
+              </button>
+            </div>
+
+            {showRawTextExtractor && (
+              <div className="mb-3 rounded-xl bg-[var(--bg-container)]/70 border border-[var(--border-subtle)] p-3 space-y-2">
+                <div className="text-sm text-[var(--text-secondary)] leading-snug">
+                  If a recipe site blocks automated fetching, copy and paste the
+                  recipe text here—we’ll pull out just the ingredient lines.
+                </div>
+                <textarea
+                  rows={4}
+                  value={rawRecipeText}
+                  onChange={(e) => setRawRecipeText(e.target.value)}
+                  placeholder="Paste full recipe text or copied page content here..."
+                  className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] focus:border-[var(--accent-terracotta)] focus:outline-none px-3 py-2 text-sm text-[var(--text-primary)] leading-snug resize-y"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRawTextExtractor(false);
+                      setRawRecipeText('');
+                    }}
+                    className="min-h-[36px] px-3 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-sm font-semibold text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!rawRecipeText.trim()}
+                    onClick={handleExtractFromPastedText}
+                    className="min-h-[36px] px-3.5 py-1 rounded-lg bg-[var(--accent-terracotta)] text-white dark:text-[#181412] text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Extract Ingredients
+                  </button>
+                </div>
+              </div>
+            )}
+
             <textarea
               id="meal-ingredients-input"
               rows={6}
@@ -403,42 +776,6 @@ export const MealDetailDrawer: React.FC<MealDetailDrawerProps> = ({
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Recipe Link */}
-          <div>
-            <label
-              htmlFor="meal-recipe-url-input"
-              className="block text-sm font-bold text-[var(--text-secondary)] mb-1.5"
-            >
-              Recipe Link (Optional)
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Link2 className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="meal-recipe-url-input"
-                  type="text"
-                  inputMode="url"
-                  maxLength={VALIDATION_LIMITS.MAX_RECIPE_URL_LENGTH}
-                  value={recipeUrlInput}
-                  onChange={(e) => setRecipeUrlInput(e.target.value)}
-                  placeholder="https://cooking.nytimes.com/..."
-                  className="w-full min-h-[44px] rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] focus:border-[var(--accent-terracotta)] focus:outline-none pl-9 pr-3 py-2 text-[15px] text-[var(--text-primary)]"
-                />
-              </div>
-              {canOpenPreviewLink && liveNormalizedUrl.url && (
-                <a
-                  href={liveNormalizedUrl.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-container)] border border-[var(--border-subtle)] hover:border-[var(--accent-terracotta)] text-sm font-bold text-[var(--accent-terracotta)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  Open
-                  <ExternalLink className="w-4 h-4" />
-                </a>
-              )}
-            </div>
           </div>
 
           {/* Move / Swap / Duplicate to Another Day & Slot */}
